@@ -120,7 +120,6 @@ import {
 	reportRestoreAuthenticationFailed,
 	reportRestoreCanceled,
 	reportRestoreCapabilityUnavailable,
-	reportCompactRestore,
 	reportLocalRestoreEmpty,
 	reportRestoreExecution,
 	reportRestoreExecutionFallback,
@@ -672,7 +671,6 @@ async function runLocalRestoreCommand(
 				if (outcome.reportDisplayFailed) {
 					dependencies.notify(reportRestoreReplacementFallback(outcome.report));
 				}
-				if (outcome.compact) dependencies.notify(reportCompactRestore());
 		}
 	} catch (error) {
 		dependencies.notify(reportRestoreFailure(error, false));

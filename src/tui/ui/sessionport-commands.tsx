@@ -2,6 +2,7 @@ import type { Plugin } from "@opencode/plugin/tui";
 
 export const SESSIONPORT_COMMAND_IDS = {
 	checkpoint: "sessionport.checkpoint",
+	checkpointCompact: "sessionport.checkpoint-compact",
 	restore: "sessionport.restore",
 	settings: "sessionport.settings",
 	sync: "sessionport.sync",
@@ -52,6 +53,22 @@ export function installSessionPortCommands(
 						slash: { name: "checkpoint", arguments: true },
 						run: async (rawInput) => {
 							await handlers.checkpoint(rawInput);
+						},
+					},
+					{
+						// Same handler as /checkpoint with `--compact` in front, so the
+						// lossy option is findable in the palette without knowing the flag.
+						id: SESSIONPORT_COMMAND_IDS.checkpointCompact,
+						title: "Checkpoint without reasoning (compact)",
+						description:
+							"Smaller checkpoint that leaves out the model's reasoning text; everything else is kept.",
+						group: "SessionPort",
+						bind: false,
+						palette: true,
+						slash: { name: "checkpoint-compact", arguments: true },
+						run: async (rawInput) => {
+							const rest = rawInput?.trim() ?? "";
+							await handlers.checkpoint(rest.length === 0 ? "--compact" : `--compact ${rest}`);
 						},
 					},
 					{

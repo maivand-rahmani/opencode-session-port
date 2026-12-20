@@ -129,6 +129,36 @@ describe("restore replacement dialog", () => {
 		}
 	});
 
+	test("warns before confirming that a compact checkpoint restores without reasoning text", async () => {
+		const { dialog, ui } = createHarness();
+		const result = ui.confirm({ ...replacementPlan, compact: true });
+		const setup = await mount(dialog);
+		try {
+			await setup.flush();
+			const frame = setup.captureCharFrame().replace(/\s/gu, "");
+			expect(frame).toContain("Thisisacompactcheckpoint");
+			expect(frame).toContain("reasoningtext.Everythingelseisrestored.");
+			emitKey("escape", "\u001b");
+			expect(await result).toBe(false);
+		} finally {
+			setup.renderer.destroy();
+		}
+	});
+
+	test("shows no compact notice for a full checkpoint", async () => {
+		const { dialog, ui } = createHarness();
+		const result = ui.confirm(replacementPlan);
+		const setup = await mount(dialog);
+		try {
+			await setup.flush();
+			expect(setup.captureCharFrame().replace(/\s/gu, "")).not.toContain("compactcheckpoint");
+			emitKey("escape", "\u001b");
+			expect(await result).toBe(false);
+		} finally {
+			setup.renderer.destroy();
+		}
+	});
+
 	test("requires an explicit choice before continuing with or without replacement", async () => {
 		const noReplacement = createHarness();
 		const continueResult = noReplacement.ui.confirm({

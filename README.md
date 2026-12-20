@@ -71,13 +71,14 @@ Implementation and limits: [optional sidebar evidence](docs/evidence/optional-si
 
 ```text
 /checkpoint [--self-contained] [--compact] [output path]
+/checkpoint-compact [output path]
 /restore [artifact path]
 /sessionport
 ```
 
 - `/checkpoint` writes one encrypted checkpoint for the selected project. Without a path, the default is a UTC-timestamped `.sessionport` file under **`PROJECT/.sessionport/`**, backed by the project's chunk store.
   - `--self-contained` writes one full file that needs no store (use it for a copy to move elsewhere; an explicit path implies it).
-  - `--compact` is opt-in and lossy: it leaves out the model's reasoning text from every message. Everything else is kept. Restoring a compact checkpoint says so. On the synthetic 252-session fixture it cut a full Brotli-9 file from 69.4 to 38.2 MiB.
+  - `--compact` is opt-in and lossy: it leaves out the model's reasoning text from every message. Everything else is kept. `/checkpoint-compact` (also in the command palette) is the same thing. The restore preview warns before you confirm a compact checkpoint. On the synthetic 252-session fixture it cut a full Brotli-9 file from 69.4 to 38.2 MiB.
 - `/restore` restores from an explicit artifact path. With no argument, it uses the latest checkpoint in the project's `.sessionport/` directory.
 - `/sessionport` opens the native SessionPort settings modal (optional sidebar quick actions).
 - Flow: choose the project, enter the artifact password, review the preview, then confirm explicitly. Nothing is replaced or deleted before that confirmation.

@@ -201,6 +201,7 @@ describe("installSessionPortWiring", () => {
 		expect(handle.layerCalls).toBe(1);
 		expect(handle.commands().map((command) => command.id)).toEqual([
 			"sessionport.checkpoint",
+			"sessionport.checkpoint-compact",
 			"sessionport.restore",
 			"sessionport.settings",
 		]);
@@ -261,6 +262,7 @@ describe("installSessionPortWiring", () => {
 			expect(handle.layerCalls).toBe(1);
 			expect(handle.commands().map((command) => command.id)).toEqual([
 				"sessionport.checkpoint",
+				"sessionport.checkpoint-compact",
 				"sessionport.restore",
 				"sessionport.settings",
 			]);
@@ -282,6 +284,7 @@ describe("installSessionPortWiring", () => {
 		handle.renderSlot();
 		expect(handle.commands().map((command) => command.id)).toEqual([
 			"sessionport.checkpoint",
+			"sessionport.checkpoint-compact",
 			"sessionport.restore",
 			"sessionport.settings",
 			"sessionport.sync",
@@ -504,6 +507,7 @@ describe("installSessionPortWiring", () => {
 		handle.renderSlot();
 		expect(handle.commands().map((command) => command.id)).toEqual([
 			"sessionport.checkpoint",
+			"sessionport.checkpoint-compact",
 			"sessionport.restore",
 			"sessionport.settings",
 		]);

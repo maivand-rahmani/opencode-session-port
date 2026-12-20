@@ -134,6 +134,8 @@ export interface RestoreReplacementPreviewEntry {
 export interface RestoreReplacementPreview {
 	readonly entries: readonly RestoreReplacementPreviewEntry[];
 	readonly recoveryRequired: boolean;
+	/** Set by the local-restore flow when the checkpoint was written with `--compact`. */
+	readonly compact?: boolean;
 }
 
 /** Fixed report outcomes. */

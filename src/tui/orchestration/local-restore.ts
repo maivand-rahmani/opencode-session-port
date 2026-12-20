@@ -365,7 +365,7 @@ export async function runLocalRestore(input: LocalRestoreInput): Promise<LocalRe
 			},
 			confirm: async (preview) => {
 				try {
-					return (await input.ui.confirm(preview)) === true;
+					return (await input.ui.confirm(compact ? { ...preview, compact: true } : preview)) === true;
 				} catch {
 					return false;
 				}

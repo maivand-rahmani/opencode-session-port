@@ -207,6 +207,7 @@ describe("SessionPort plugin entrypoint", () => {
 				expect(layerMode).toBe("global");
 				expect(commandIDs).toEqual([
 					"sessionport.checkpoint",
+					"sessionport.checkpoint-compact",
 					"sessionport.restore",
 					"sessionport.settings",
 				]);

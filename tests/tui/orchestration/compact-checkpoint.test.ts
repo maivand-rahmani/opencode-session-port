@@ -13,7 +13,6 @@ import { compactCheckpointPayload, serializeCheckpointPayload } from "../../../s
 import { readEncryptedArtifact, writeEncryptedArtifact } from "../../../src/tui/artifacts/files.ts";
 import { createDeltaAwareCryptoFactory, writeDeltaChunks } from "../../../src/tui/orchestration/delta-checkpoint.ts";
 import { parseCheckpointArguments } from "../../../src/tui/wiring/composition.ts";
-import { reportCompactRestore } from "../../../src/tui/wiring/reports.ts";
 import { testOnlyPolicy } from "../../core/crypto/test-only-support.ts";
 
 const roots: string[] = [];
@@ -123,10 +122,4 @@ describe("compact flag in the container", () => {
 		expect(opened.compact).toBe(true);
 		expect(Buffer.from(opened.bytes).equals(Buffer.from(serializeCheckpointPayload(compacted)))).toBe(true);
 	});
-});
-
-test("the restore notice says what a compact checkpoint does not bring back", () => {
-	const notice = reportCompactRestore();
-	expect(notice.variant).toBe("info");
-	expect(notice.message).toContain("reasoning text");
 });

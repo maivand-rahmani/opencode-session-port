@@ -652,16 +652,6 @@ function restoreFailure(message: string): SessionPortNotification {
 }
 
 /** An authenticated local checkpoint with no restorable sessions. */
-/** After restoring a checkpoint written with `/checkpoint --compact`. */
-export function reportCompactRestore(): SessionPortNotification {
-	return {
-		title: "Compact checkpoint restored",
-		message:
-			"This checkpoint was written with /checkpoint --compact, so the restored sessions do not include the model's reasoning text. Everything else was restored.",
-		variant: "info",
-	};
-}
-
 export function reportLocalRestoreEmpty(): SessionPortNotification {
 	return {
 		title: "Nothing to restore",

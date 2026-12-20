@@ -11,6 +11,9 @@ interface SelectOption<Value> {
 class FakeDialog {
 	selectResult: unknown;
 	promptResult: string | undefined;
+	/** When set, each prompt answers with the next value; `promptResult` is ignored. */
+	promptQueue: Array<string | undefined> | undefined;
+	readonly promptHistory: Array<{ readonly title: string; readonly description: string; readonly placeholder: string }> = [];
 	selectCalls = 0;
 	promptCalls = 0;
 	readonly alerts: Array<{ readonly title: string; readonly message: string }> = [];
@@ -43,6 +46,8 @@ class FakeDialog {
 	}): Promise<string | undefined> {
 		this.promptCalls += 1;
 		this.promptOptions = options;
+		this.promptHistory.push(options);
+		if (this.promptQueue !== undefined) return Promise.resolve(this.promptQueue.shift());
 		return Promise.resolve(this.promptResult);
 	}
 
@@ -211,35 +216,36 @@ describe("checkpoint retention picker", () => {
 		});
 	});
 
-	test("keeps the existing subagent count prompt and validation behavior", async () => {
-		const { dialog, ui } = createHarness("latest", "1.5");
-		expect(await ui.choose(INSIGHTS)).toBeUndefined();
-		expect(dialog.promptOptions).toEqual({
+	test("asks again after an invalid subagent count, then uses the valid answer", async () => {
+		const { dialog, ui } = createHarness("latest");
+		dialog.promptQueue = ["1.5", "12"];
+		expect(await ui.choose(INSIGHTS)).toEqual({ mode: "latest", maxSubagentSessions: 12, maxRootSessions: null });
+		expect(dialog.promptHistory[0]).toEqual({
 			title: "Subagent session count",
-			description:
-				"Choose 1–1000. Fewer sessions make a smaller artifact; more keep more history.",
+			description: "Choose 1–1000. Fewer sessions make a smaller artifact; more keep more history.",
 			placeholder: "10",
 		});
-		expect(dialog.alerts).toEqual([
-			{
-				title: "Invalid session count",
-				message: "Enter a whole number from 1 to 1000.",
-			},
-		]);
+		expect(dialog.promptHistory[1]?.description).toBe(
+			'"1.5" is not a valid count. Enter a whole number from 1 to 1000. Choose 1–1000. Fewer sessions make a smaller artifact; more keep more history.',
+		);
+		expect(dialog.alerts).toEqual([]);
 	});
 
-	test("alerts once and cancels for invalid root counts", async () => {
+	test("an invalid root count asks again; canceling the second prompt cancels the checkpoint", async () => {
 		for (const response of ["0", "1.5", "abc"]) {
-			const { dialog, ui } = createHarness("roots", response);
+			const { dialog, ui } = createHarness("roots");
+			dialog.promptQueue = [response, undefined];
 			expect(await ui.choose(INSIGHTS)).toBeUndefined();
-			expect(dialog.promptCalls).toBe(1);
-			expect(dialog.alerts).toEqual([
-				{
-					title: "Invalid root session count",
-					message: "Enter a whole number from 1 to 1000.",
-				},
-			]);
+			expect(dialog.promptCalls).toBe(2);
+			expect(dialog.promptHistory[1]?.description).toStartWith(`"${response}" is not a valid count.`);
+			expect(dialog.alerts).toEqual([]);
 		}
+	});
+
+	test("a valid root count after an invalid one keeps that many roots", async () => {
+		const { dialog, ui } = createHarness("roots");
+		dialog.promptQueue = ["abc", "4"];
+		expect(await ui.choose(INSIGHTS)).toEqual({ mode: "roots", maxSubagentSessions: null, maxRootSessions: 4 });
 	});
 
 	test("returns undefined when a prompt or first selector is canceled without alert", async () => {

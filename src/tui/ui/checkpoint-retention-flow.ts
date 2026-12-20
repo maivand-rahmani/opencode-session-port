@@ -17,12 +17,10 @@ type CheckpointRetentionContext = Pick<Plugin.Context, "ui" | "theme">;
 const COUNT_TITLE = "Subagent session count";
 const COUNT_DESCRIPTION =
 	"Choose 1–1000. Fewer sessions make a smaller artifact; more keep more history.";
-const INVALID_COUNT_TITLE = "Invalid session count";
 const INVALID_COUNT_MESSAGE = "Enter a whole number from 1 to 1000.";
 const ROOT_COUNT_TITLE = "Root sessions to keep";
 const ROOT_COUNT_DESCRIPTION =
 	"Choose 1–1000. Keeps that many most recently active root sessions and all of their subagent sessions.";
-const INVALID_ROOT_COUNT_TITLE = "Invalid root session count";
 
 function parseSessionCount(value: string): number | undefined {
 	const trimmed = value.trim();
@@ -32,6 +30,25 @@ function parseSessionCount(value: string): number | undefined {
 	return Number.isSafeInteger(count) && count >= 1 && count <= 1000
 		? count
 		: undefined;
+}
+
+/**
+ * Asks for a count until the answer is valid or the prompt is canceled. An
+ * invalid answer asks again with the reason in the description, so a typo
+ * never cancels the whole checkpoint.
+ */
+async function promptForCount(
+	context: CheckpointRetentionContext,
+	options: { readonly title: string; readonly description: string; readonly placeholder: string },
+): Promise<number | undefined> {
+	let description = options.description;
+	for (;;) {
+		const response = await context.ui.dialog.prompt({ ...options, description });
+		if (response === undefined) return undefined;
+		const count = parseSessionCount(response);
+		if (count !== undefined) return count;
+		description = `"${response.trim()}" is not a valid count. ${INVALID_COUNT_MESSAGE} ${options.description}`;
+	}
 }
 
 /** Use OpenCode's built-in selector and prompt for native TUI styling. */
@@ -92,42 +109,24 @@ export function createCheckpointRetentionUi(
 						recommendedRootCount === null
 							? ROOT_COUNT_DESCRIPTION
 							: `${ROOT_COUNT_DESCRIPTION} Recommended: ${recommendedRootCount} roots active since ${recommendationDate}.`;
-					const response = await context.ui.dialog.prompt({
+					const count = await promptForCount(context, {
 						title: ROOT_COUNT_TITLE,
 						description: rootCountDescription,
 						placeholder: String(recommendedCount),
 					});
-					if (response === undefined) return undefined;
-
-					const count = parseSessionCount(response);
-					if (count === undefined) {
-						await context.ui.dialog.alert({
-							title: INVALID_ROOT_COUNT_TITLE,
-							message: INVALID_COUNT_MESSAGE,
-						});
-						return undefined;
-					}
+					if (count === undefined) return undefined;
 
 					return { mode: "roots", maxSubagentSessions: null, maxRootSessions: count };
 				}
 				case "roots-only":
 					return { mode: "latest", maxSubagentSessions: 0, maxRootSessions: null };
 				case "latest": {
-					const response = await context.ui.dialog.prompt({
+					const count = await promptForCount(context, {
 						title: COUNT_TITLE,
 						description: COUNT_DESCRIPTION,
 						placeholder: "10",
 					});
-					if (response === undefined) return undefined;
-
-					const count = parseSessionCount(response);
-					if (count === undefined) {
-						await context.ui.dialog.alert({
-							title: INVALID_COUNT_TITLE,
-							message: INVALID_COUNT_MESSAGE,
-						});
-						return undefined;
-					}
+					if (count === undefined) return undefined;
 
 					return { mode: "latest", maxSubagentSessions: count, maxRootSessions: null };
 				}
