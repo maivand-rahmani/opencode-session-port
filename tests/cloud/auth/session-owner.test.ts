@@ -9,7 +9,6 @@ import {
 	readdir,
 	rename,
 	symlink,
-	unlink,
 	writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -433,8 +432,12 @@ describe("session owner lock primitive", () => {
 		const nonceFile = await findNonceFile(lockDirectory);
 		const nonceText = await readFile(nonceFile, "utf8");
 
-		await unlink(nonceFile);
-		await writeFile(nonceFile, nonceText, { mode: 0o600 });
+		// Write the replacement before the original goes away, then rename it
+		// over the nonce: an unlink followed by a create can reuse the same
+		// inode on Linux, which would leave the identity unchanged.
+		const replacement = `${nonceFile}.replacement`;
+		await writeFile(replacement, nonceText, { mode: 0o600 });
+		await rename(replacement, nonceFile);
 
 		await expectOwnerError(owner.release(), "ownership-lost");
 		expect(await readFile(nonceFile, "utf8")).toBe(nonceText);

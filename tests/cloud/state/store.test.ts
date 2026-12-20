@@ -584,7 +584,9 @@ describe("encrypted local state", () => {
 			nativeApply: { state: "none", operationID: null, revisionID: null, payload: null },
 		};
 		const sealed = await sealRawState(fx.codec, fx.key, rawState, fx.config.hostScope);
-		await writeFile(fx.snapshotPath, sealed);
+		// The store requires an owner-only snapshot on POSIX (mode 0600); a
+		// default-mode file would fail as state-corrupt before decryption.
+		await writeFile(fx.snapshotPath, sealed, { mode: 0o600 });
 		const untouched = await readFile(fx.snapshotPath);
 		await rejectCode(StateStore.open(fx.config), "missing-ciphertext");
 		expect(Buffer.from(await readFile(fx.snapshotPath)).equals(Buffer.from(untouched))).toBe(true);

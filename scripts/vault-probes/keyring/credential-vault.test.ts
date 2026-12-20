@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
 import {
 	type ChildExecution,
 	type ChildRole,
@@ -37,14 +38,19 @@ const PIN = {
 	nativeSha256Match: true,
 } as const;
 
+// The guards require absolute state directories, and `isAbsolute` follows the
+// host platform, so the fixture root must be absolute on the platform running
+// the test (a Windows drive path is not absolute on macOS or Linux).
+const FIXTURE_ROOT =
+	process.platform === "win32"
+		? "C:\\Temp\\opencode\\sessionport-m3-credential-probe\\test-run"
+		: "/tmp/opencode/sessionport-m3-credential-probe/test-run";
 const DIRECTORIES: RunDirectories = {
-	root: "C:\\Temp\\opencode\\sessionport-m3-credential-probe\\test-run",
-	write: "C:\\Temp\\opencode\\sessionport-m3-credential-probe\\test-run\\state-write",
-	fault: "C:\\Temp\\opencode\\sessionport-m3-credential-probe\\test-run\\state-fault",
-	readLogout:
-		"C:\\Temp\\opencode\\sessionport-m3-credential-probe\\test-run\\state-read-logout",
-	cleanup:
-		"C:\\Temp\\opencode\\sessionport-m3-credential-probe\\test-run\\state-cleanup",
+	root: FIXTURE_ROOT,
+	write: join(FIXTURE_ROOT, "state-write"),
+	fault: join(FIXTURE_ROOT, "state-fault"),
+	readLogout: join(FIXTURE_ROOT, "state-read-logout"),
+	cleanup: join(FIXTURE_ROOT, "state-cleanup"),
 };
 
 function execution(
@@ -239,10 +245,37 @@ async function run(
 		runner: runnerFrom(responses, calls),
 		credentialFactory: () => ({ ...CREDENTIAL }),
 		directories: directoryManager,
+		// The runner and directories are fakes, so the guard logic is exercised
+		// as the Windows x64 parent on every OS; no real vault is touched.
+		platform: { platform: "win32", arch: "x64" },
 	});
 }
 
 describe("synthetic credential vault probe guards", () => {
+	test("off Windows x64 the parent stops at the platform gate before any child or directory", async () => {
+		const calls: Call[] = [];
+		let prepared = 0;
+		const { exitCode, result } = await runSyntheticCredentialProbe(ARGS, {
+			runner: runnerFrom({}, calls),
+			credentialFactory: () => ({ ...CREDENTIAL }),
+			directories: {
+				async prepare() {
+					prepared += 1;
+					return DIRECTORIES;
+				},
+				async cleanup() {
+					return { removed: 0, residual: 0 };
+				},
+			},
+			platform: { platform: "darwin", arch: "arm64" },
+		});
+		expect(exitCode).toBe(1);
+		expect(result.ok).toBe(false);
+		expect(result.platformGate).toEqual({ actualPlatform: "darwin", actualArch: "arm64", windowsX64: false });
+		expect(calls).toEqual([]);
+		expect(prepared).toBe(0);
+	});
+
 	test("parent and child flags parse only in their own mode", () => {
 		expect(parseProbeArgs(ARGS)).toEqual({ runId: RUN_ID, deadlineMs: 30_000 });
 		expect(
