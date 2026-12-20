@@ -1,0 +1,68 @@
+{
+  "sessions": 540,
+  "mode": "all",
+  "caps": "product",
+  "preflight": false,
+  "environment": {
+    "runtime": "bun 1.3.10",
+    "platform": "linux x64",
+    "date": "2026-12-20T16:52:46.183Z"
+  },
+  "collectionPolicy": {
+    "sessionPageSize": 50,
+    "messagePageSize": 200,
+    "maxSessions": 1000,
+    "maxMessagesPerSession": 10000,
+    "maxTotalMessages": 50000
+  },
+  "cryptoLimits": {
+    "maxPasswordBytes": 4096,
+    "maxArtifactBytes": 587202560,
+    "maxCompressedBytes": 536870912,
+    "maxDecompressedBytes": 536870912,
+    "maxExpansionRatio": 128
+  },
+  "keptSessions": 540,
+  "failed": true,
+  "failingStage": "seal+write",
+  "afterPassword": true,
+  "error": {
+    "name": "CryptoContainerError",
+    "code": "decompressed-limit-exceeded",
+    "message": "source plaintext exceeds the policy decompressed limit"
+  },
+  "userFacing": {
+    "title": "Checkpoint failed",
+    "message": "The checkpoint could not be encrypted; no artifact was written. Reason: the session data exceeds the configured size limit (decompressed-limit-exceeded).",
+    "variant": "error"
+  },
+  "stages": [
+    {
+      "stage": "fixture",
+      "rssMiB": 158.8,
+      "seconds": 19.24
+    },
+    {
+      "stage": "retention",
+      "rssMiB": 158.8,
+      "seconds": 19.24
+    },
+    {
+      "stage": "collection",
+      "rssMiB": 1702.5,
+      "seconds": 41.11
+    },
+    {
+      "stage": "password",
+      "rssMiB": 1821.5,
+      "seconds": 41.54
+    },
+    {
+      "stage": "seal+write",
+      "rssMiB": 2214.1,
+      "seconds": 66.85
+    }
+  ],
+  "peakRssMiB": 2214.1,
+  "totalSeconds": 66.85
+}

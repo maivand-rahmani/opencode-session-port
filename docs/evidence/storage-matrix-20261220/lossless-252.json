@@ -1,0 +1,89 @@
+{
+  "step": "lossless",
+  "fixture": {
+    "sessions": 252,
+    "bytesPerSession": 860000,
+    "seed": 20261220,
+    "mutationRate": 0.2,
+    "spanDays": 60,
+    "endTime": 1797768000000,
+    "generatorVersion": 1
+  },
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "cpus": 4,
+    "date": "2026-12-20T16:35:19.536Z"
+  },
+  "payloadMiB": 246.21,
+  "rows": [
+    {
+      "label": "gzip-6 (current)",
+      "compressedMiB": 96.37,
+      "artifactMiB": 96.4,
+      "ratio": 2.555,
+      "vsGzip6Percent": 0,
+      "compressSeconds": 4.58,
+      "compressSecondsPerGiB": 19,
+      "decompressSeconds": 0,
+      "decompressSecondsPerGiB": 0
+    },
+    {
+      "label": "brotli-5",
+      "compressedMiB": 81.31,
+      "artifactMiB": 81.33,
+      "ratio": 3.028,
+      "vsGzip6Percent": 15.6,
+      "compressSeconds": 6.13,
+      "compressSecondsPerGiB": 25.5,
+      "decompressSeconds": 0.97,
+      "decompressSecondsPerGiB": 4
+    },
+    {
+      "label": "brotli-9",
+      "compressedMiB": 69.4,
+      "artifactMiB": 69.42,
+      "ratio": 3.548,
+      "vsGzip6Percent": 28,
+      "compressSeconds": 46.39,
+      "compressSecondsPerGiB": 192.9,
+      "decompressSeconds": 0.89,
+      "decompressSecondsPerGiB": 3.7
+    },
+    {
+      "label": "brotli-11",
+      "compressedMiB": 64.66,
+      "artifactMiB": 64.69,
+      "ratio": 3.808,
+      "vsGzip6Percent": 32.9,
+      "compressSeconds": 518.91,
+      "compressSecondsPerGiB": 2158.2,
+      "decompressSeconds": 1.39,
+      "decompressSecondsPerGiB": 5.8
+    },
+    {
+      "label": "zstd-3",
+      "compressedMiB": 89.97,
+      "artifactMiB": 90,
+      "ratio": 2.737,
+      "vsGzip6Percent": 6.6,
+      "compressSeconds": 2.07,
+      "compressSecondsPerGiB": 8.6,
+      "decompressSeconds": 0.6,
+      "decompressSecondsPerGiB": 2.5
+    },
+    {
+      "label": "zstd-19",
+      "compressedMiB": 62.79,
+      "artifactMiB": 62.81,
+      "ratio": 3.921,
+      "vsGzip6Percent": 34.8,
+      "compressSeconds": 152.63,
+      "compressSecondsPerGiB": 634.8,
+      "decompressSeconds": 0.52,
+      "decompressSecondsPerGiB": 2.2
+    }
+  ],
+  "totalSeconds": 749.84,
+  "peakRssMiB": 3715.2
+}

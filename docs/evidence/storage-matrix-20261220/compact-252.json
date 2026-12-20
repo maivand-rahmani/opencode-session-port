@@ -1,0 +1,72 @@
+{
+  "step": "compact",
+  "fixture": {
+    "sessions": 252,
+    "bytesPerSession": 860000,
+    "seed": 20261220,
+    "mutationRate": 0.2,
+    "spanDays": 60,
+    "endTime": 1797768000000,
+    "generatorVersion": 1
+  },
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "cpus": 4,
+    "date": "2026-12-20T16:36:47.662Z"
+  },
+  "rows": [
+    {
+      "label": "lossless (reference)",
+      "reasoningItems": 0,
+      "reasoningMiB": 0,
+      "toolItemsTruncated": 0,
+      "toolMiBSaved": 0,
+      "payloadMiB": 246.21,
+      "gzip6ArtifactMiB": 96.4,
+      "brotli9ArtifactMiB": 69.42
+    },
+    {
+      "label": "no reasoning",
+      "reasoningItems": 9454,
+      "reasoningMiB": 76.07,
+      "toolItemsTruncated": 0,
+      "toolMiBSaved": 0,
+      "payloadMiB": 170.13,
+      "gzip6ArtifactMiB": 54.03,
+      "brotli9ArtifactMiB": 38.24
+    },
+    {
+      "label": "no reasoning + tool > 32 KiB truncated",
+      "reasoningItems": 9454,
+      "reasoningMiB": 76.07,
+      "toolItemsTruncated": 105,
+      "toolMiBSaved": 0.3,
+      "payloadMiB": 169.81,
+      "gzip6ArtifactMiB": 53.95,
+      "brotli9ArtifactMiB": 38.17
+    },
+    {
+      "label": "no reasoning + tool > 8 KiB truncated",
+      "reasoningItems": 9454,
+      "reasoningMiB": 76.07,
+      "toolItemsTruncated": 5521,
+      "toolMiBSaved": 28.87,
+      "payloadMiB": 139.46,
+      "gzip6ArtifactMiB": 44.91,
+      "brotli9ArtifactMiB": 31.36
+    },
+    {
+      "label": "tool > 8 KiB truncated only",
+      "reasoningItems": 0,
+      "reasoningMiB": 0,
+      "toolItemsTruncated": 5521,
+      "toolMiBSaved": 28.87,
+      "payloadMiB": 215.54,
+      "gzip6ArtifactMiB": 86.87,
+      "brotli9ArtifactMiB": 61.99
+    }
+  ],
+  "totalSeconds": 223.74,
+  "peakRssMiB": 2700.3
+}

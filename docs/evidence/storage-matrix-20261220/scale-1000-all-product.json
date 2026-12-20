@@ -1,0 +1,57 @@
+{
+  "sessions": 1000,
+  "mode": "all",
+  "caps": "product",
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "date": "2026-12-20T16:43:51.737Z"
+  },
+  "collectionPolicy": {
+    "sessionPageSize": 50,
+    "messagePageSize": 200,
+    "maxSessions": 1000,
+    "maxMessagesPerSession": 10000,
+    "maxTotalMessages": 50000
+  },
+  "cryptoLimits": {
+    "maxPasswordBytes": 4096,
+    "maxArtifactBytes": 587202560,
+    "maxCompressedBytes": 536870912,
+    "maxDecompressedBytes": 536870912,
+    "maxExpansionRatio": 128
+  },
+  "keptSessions": 1000,
+  "failed": true,
+  "failingStage": "collection",
+  "afterPassword": false,
+  "error": {
+    "name": "SessionCollectionError",
+    "code": "total-message-limit-exceeded",
+    "message": "Message list for session \"ses_xEk7Fs9cKmAMccXQKCscYLAP7L\" would bring the total message count to 50047, exceeding SessionCollectionPolicy.maxTotalMessages=50000; refusing to emit a partial checkpoint"
+  },
+  "userFacing": {
+    "title": "Checkpoint failed",
+    "message": "Collecting the project's sessions failed; no artifact was written. Reason: the total message count exceeded the configured limit (total-message-limit-exceeded).",
+    "variant": "error"
+  },
+  "stages": [
+    {
+      "stage": "fixture",
+      "rssMiB": 140.4,
+      "seconds": 25.4
+    },
+    {
+      "stage": "retention",
+      "rssMiB": 140.4,
+      "seconds": 25.41
+    },
+    {
+      "stage": "collection",
+      "rssMiB": 2405.2,
+      "seconds": 44.53
+    }
+  ],
+  "peakRssMiB": 2405.2,
+  "totalSeconds": 44.54
+}

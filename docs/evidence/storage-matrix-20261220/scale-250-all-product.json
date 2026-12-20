@@ -1,0 +1,61 @@
+{
+  "sessions": 250,
+  "mode": "all",
+  "caps": "product",
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "date": "2026-12-20T16:42:39.264Z"
+  },
+  "collectionPolicy": {
+    "sessionPageSize": 50,
+    "messagePageSize": 200,
+    "maxSessions": 1000,
+    "maxMessagesPerSession": 10000,
+    "maxTotalMessages": 50000
+  },
+  "cryptoLimits": {
+    "maxPasswordBytes": 4096,
+    "maxArtifactBytes": 587202560,
+    "maxCompressedBytes": 536870912,
+    "maxDecompressedBytes": 536870912,
+    "maxExpansionRatio": 128
+  },
+  "keptSessions": 250,
+  "outcome": {
+    "status": "written",
+    "sessionCount": 250,
+    "encryptedBytes": 100160372,
+    "artifactMiB": 95.52
+  },
+  "failed": false,
+  "stages": [
+    {
+      "stage": "fixture",
+      "rssMiB": 119,
+      "seconds": 6.14
+    },
+    {
+      "stage": "retention",
+      "rssMiB": 119,
+      "seconds": 6.15
+    },
+    {
+      "stage": "collection",
+      "rssMiB": 869.8,
+      "seconds": 12.95
+    },
+    {
+      "stage": "password",
+      "rssMiB": 975.9,
+      "seconds": 13.3
+    },
+    {
+      "stage": "seal+write",
+      "rssMiB": 1043.7,
+      "seconds": 24.26
+    }
+  ],
+  "peakRssMiB": 1043.7,
+  "totalSeconds": 24.28
+}

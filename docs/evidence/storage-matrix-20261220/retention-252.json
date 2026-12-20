@@ -1,0 +1,38 @@
+{
+  "step": "retention",
+  "fixture": {
+    "sessions": 252,
+    "bytesPerSession": 860000,
+    "seed": 20261220,
+    "mutationRate": 0.2,
+    "spanDays": 60,
+    "endTime": 1797768000000,
+    "generatorVersion": 1
+  },
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "cpus": 4,
+    "date": "2026-12-20T16:40:31.702Z"
+  },
+  "rows": [
+    {
+      "mode": "since-compaction",
+      "keptSessions": 18,
+      "excludedSessions": 234,
+      "payloadMiB": 42.5,
+      "gzip6ArtifactMiB": 16.65,
+      "brotli9ArtifactMiB": 12.08
+    },
+    {
+      "mode": "roots",
+      "keptSessions": 81,
+      "excludedSessions": 171,
+      "payloadMiB": 78.38,
+      "gzip6ArtifactMiB": 30.7,
+      "brotli9ArtifactMiB": 22.17
+    }
+  ],
+  "totalSeconds": 47.51,
+  "peakRssMiB": 1457.4
+}

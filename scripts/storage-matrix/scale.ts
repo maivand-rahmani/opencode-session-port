@@ -22,6 +22,8 @@ import { runCheckpointFlow } from "../../src/tui/orchestration/checkpoint.ts";
 import { createSubagentRetentionPort } from "../../src/tui/adapters/session-retention.ts";
 import { resolveCheckpointOutputPath, writeEncryptedArtifact } from "../../src/tui/artifacts/files.ts";
 import { reportCheckpointFailure } from "../../src/tui/wiring/reports.ts";
+import { runCheckpointPreflight } from "../../src/tui/orchestration/checkpoint-preflight.ts";
+import { statfs } from "node:fs/promises";
 import {
 	EXPERIMENTAL_COLLECTION_POLICY,
 	EXPERIMENTAL_CRYPTO_POLICY,
@@ -39,6 +41,8 @@ const flag = (name: string, fallback: string) => {
 const sessions = Number(flag("--sessions", "250"));
 const mode = flag("--mode", "all") as "all" | "since-compaction";
 const caps = flag("--caps", "product") as "product" | "open";
+/** `--preflight` injects the product preflight (exact size and disk checks before the password). */
+const withPreflight = args.includes("--preflight");
 const out = resolve(flag("--out", join(REPO_ROOT, ".storage-matrix-out")));
 mkdirSync(out, { recursive: true });
 
@@ -69,6 +73,7 @@ const result: Record<string, unknown> = {
 	sessions,
 	mode,
 	caps,
+	preflight: withPreflight,
 	environment: { runtime: `bun ${Bun.version}`, platform: `${process.platform} ${process.arch}`, date: new Date().toISOString() },
 	collectionPolicy,
 	cryptoLimits: cryptoDefinition.limits,
@@ -99,6 +104,26 @@ try {
 			mark("seal+write");
 			return writeEncryptedArtifact(path, source);
 		},
+		...(withPreflight
+			? {
+					preflight: (payload) => {
+						mark("preflight");
+						return runCheckpointPreflight({
+							payload,
+							limits: {
+								maxDecompressedBytes: cryptoDefinition.limits.maxDecompressedBytes,
+								maxArtifactBytes: cryptoDefinition.limits.maxArtifactBytes,
+								frameBytes: cryptoDefinition.framing.chunkBytes,
+							},
+							outputDirectory: project,
+							freeBytes: async (directory) => {
+								const stats = await statfs(directory);
+								return Number(stats.bavail) * Number(stats.bsize);
+							},
+						});
+					},
+				}
+			: {}),
 		requestPassword: async () => {
 			mark("password");
 			return new TextEncoder().encode("storage-matrix-synthetic-password");
@@ -121,5 +146,5 @@ try {
 result["stages"] = samples;
 result["peakRssMiB"] = rssMiB();
 result["totalSeconds"] = seconds(started);
-writeFileSync(join(out, `scale-${sessions}-${mode}-${caps}.json`), `${JSON.stringify(result, null, 2)}\n`);
+writeFileSync(join(out, `scale-${sessions}-${mode}-${caps}${withPreflight ? "-preflight" : ""}.json`), `${JSON.stringify(result, null, 2)}\n`);
 console.log(JSON.stringify(result, null, 2));
