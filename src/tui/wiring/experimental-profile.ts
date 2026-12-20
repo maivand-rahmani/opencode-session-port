@@ -16,9 +16,14 @@
  * - Crypto profile `sessionport-experimental-win-v1`: profile code 1,
  *   Argon2id13 `crypto_pwhash`, `opslimit=2`, `memlimit=128 MiB`, the current
  *   implementation's 16-byte random salt, 64-KiB plaintext frames, password cap
- *   4 KiB, total encrypted artifact cap 560 MiB, decrypted gzip input cap
- *   512 MiB, decompressed payload cap 512 MiB, expansion ratio 128 defined as
- *   decompressed payload bytes / decrypted compressed gzip bytes.
+ *   4 KiB, total encrypted artifact cap 1088 MiB, decrypted compressed input
+ *   cap 1 GiB, decompressed payload cap 1 GiB, expansion ratio 128 defined as
+ *   decompressed payload bytes / decrypted compressed bytes.
+ *   (2026-12-20 owner-directed revision: raised from 560 MiB / 512 MiB /
+ *   512 MiB and 50,000 total messages. A synthetic 540-session project
+ *   serialized to 534.7 MiB and failed the old cap; 1,000 synthetic sessions
+ *   serialize to about 1 GiB and about 76,000 messages, with a measured peak
+ *   RSS of about 3.3 GiB. See `docs/evidence/storage-matrix-20261220.md`.)
  *   (2026-11-12 owner-directed long-session revision: the previous caps were
  *   66 MiB artifact / 64 MiB compressed / 256 MiB decompressed. A real
  *   246-session workspace project serialized to 244.1 MiB and 65.04 MiB of
@@ -27,8 +32,8 @@
  *   only these experimental byte bounds were raised. See
  *   `docs/evidence/long-session-checkpoint-20261112.md`.)
  * - Collection bounds: session page size 50, message page size 200, at most
- *   1,000 sessions, at most 10,000 messages per session, and at most 50,000
- *   messages total. Exceeding any bound fails the whole collection; nothing is
+ *   1,000 sessions, at most 10,000 messages per session, and at most 100,000
+ *   messages total (50,000 before 2026-12-20). Exceeding any bound fails the whole collection; nothing is
  *   ever truncated.
  * - Subagent retention (2026-11-13 owner-directed checkpoint-weight policy):
  *   checkpoints always include root sessions, plus child (subagent) sessions
@@ -119,17 +124,21 @@ export const EXPERIMENTAL_CRYPTO_POLICY_DEFINITION: CryptoPolicyDefinition = dee
 		opsLimit: 2,
 		memLimit: 128 * 1024 * 1024,
 	},
+	// Format v2 (owner-approved 2026-12-20): new artifacts are written with
+	// Brotli quality 9 (compression id 2). gzip (id 1) artifacts written
+	// before this change still open under the same profile code.
 	compression: {
-		level: undefined,
+		codec: "brotli",
+		level: 9,
 	},
 	framing: {
 		chunkBytes: 64 * 1024,
 	},
 	limits: {
 		maxPasswordBytes: EXPERIMENTAL_MAX_PASSWORD_BYTES,
-		maxArtifactBytes: 560 * 1024 * 1024,
-		maxCompressedBytes: 512 * 1024 * 1024,
-		maxDecompressedBytes: 512 * 1024 * 1024,
+		maxArtifactBytes: 1088 * 1024 * 1024,
+		maxCompressedBytes: 1024 * 1024 * 1024,
+		maxDecompressedBytes: 1024 * 1024 * 1024,
 		maxExpansionRatio: 128,
 	},
 });
@@ -137,14 +146,14 @@ export const EXPERIMENTAL_CRYPTO_POLICY_DEFINITION: CryptoPolicyDefinition = dee
 /**
  * The complete experimental collection policy. `maxTotalMessages` is the
  * required core aggregate cap (zero is a valid fail-closed value in core; the
- * experimental value is 50,000).
+ * experimental value is 100,000).
  */
 export const EXPERIMENTAL_COLLECTION_POLICY: SessionCollectionPolicy = deepFreeze({
 	sessionPageSize: 50,
 	messagePageSize: 200,
 	maxSessions: 1000,
 	maxMessagesPerSession: 10000,
-	maxTotalMessages: 50000,
+	maxTotalMessages: 100000,
 });
 
 /** Deep-freezes a plain JSON-shaped configuration object. */
@@ -157,3 +166,19 @@ function deepFreeze<T>(value: T): T {
 	}
 	return value;
 }
+
+/**
+ * Format v2 delta store settings (owner-approved 2026-12-20). The store's
+ * key derivation uses the same profile code and Argon2id costs as the
+ * experimental crypto profile, and one chunk may never decompress past the
+ * same decompressed cap. The chunk target is the implementation default in
+ * `core/store/delta.ts` (measured in the 2026-12-20 storage matrix).
+ */
+export const EXPERIMENTAL_DELTA_STORE_SETTINGS = deepFreeze({
+	kdf: {
+		profileCode: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.profileCode,
+		opsLimit: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.kdf.opsLimit,
+		memLimit: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.kdf.memLimit,
+	},
+	maxChunkPlaintextBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.limits.maxDecompressedBytes,
+});

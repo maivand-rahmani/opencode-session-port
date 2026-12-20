@@ -57,7 +57,7 @@ describe("package manifest invariants", () => {
 		expect(manifest.devDependencies).toEqual(EXPECTED_DEV_DEPENDENCIES);
 		// All three UI peers are required: no optional metadata may reappear.
 		expect(manifest.peerDependenciesMeta).toBeUndefined();
-		// solid-js is aligned to the exact peer declared by @opentui/solid 0.5.14.
+		// solid-js stays at 1.9.12, inside the `^1.9.12` peer range of @opentui/solid 0.9.18 and the `>=1.9.0` range of @opencode/plugin 2.6.6.
 		expect((manifest.peerDependencies as Record<string, string>)["solid-js"]).toBe("1.9.12");
 		expect((manifest.devDependencies as Record<string, string>)["solid-js"]).toBe("1.9.12");
 	});

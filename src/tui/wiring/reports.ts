@@ -36,6 +36,8 @@
  */
 
 import { ArtifactFileError } from "../artifacts/files.ts";
+import { CheckpointPreflightError } from "../orchestration/checkpoint-preflight.ts";
+import { DeltaStoreError } from "../../core/store/delta.ts";
 import { HostAdapterError, ProjectDestinationError } from "../adapters/index.ts";
 import { LocationResolutionError } from "../adapters/location-resolver.ts";
 import { CryptoContainerError, type CryptoErrorCode } from "../../core/crypto/errors.ts";
@@ -108,7 +110,11 @@ export function reportCheckpointOutcome(
 				variant: "info",
 			};
 		case "written": {
-			const message = `Wrote ${outcome.artifactPath} (${outcome.encryptedBytes} bytes, ${outcome.sessionCount} sessions).`;
+			const message =
+				`Saved ${countSessions(outcome.sessionCount)} to ${outcome.artifactPath}` +
+				(outcome.format === "delta" ? "." : ` (${formatSize(outcome.encryptedBytes)}).`) +
+				formatSentence(outcome) +
+				compactSentence(outcome);
 			return {
 				title: "Checkpoint created",
 				message: retention === undefined ? message : message + retentionSentence(retention),
@@ -116,6 +122,47 @@ export function reportCheckpointOutcome(
 			};
 		}
 	}
+}
+
+/** Compact checkpoint sentence: says plainly what a restore will not bring back. */
+function compactSentence(outcome: Extract<CheckpointOutcome, { status: "written" }>): string {
+	if (outcome.compact === undefined) return "";
+	const { reasoningItemsDropped, messagesChanged } = outcome.compact;
+	return (
+		` Compact: ${reasoningItemsDropped} reasoning item${reasoningItemsDropped === 1 ? "" : "s"} from ${messagesChanged} ` +
+		`message${messagesChanged === 1 ? " was" : "s were"} left out, so restoring this checkpoint brings sessions back without the model's reasoning text.`
+	);
+}
+
+/** Format v2 sentence: what a delta checkpoint added to the store, or that a full file stands alone. */
+function formatSentence(outcome: Extract<CheckpointOutcome, { status: "written" }>): string {
+	if (outcome.format !== "delta" || outcome.delta === undefined) {
+		return outcome.format === "self-contained" ? " It opens on its own, without this project's checkpoint store." : "";
+	}
+	const { chunksWritten, chunksReferenced, bytesWritten } = outcome.delta;
+	const reused = chunksReferenced - chunksWritten;
+	const added = formatSize(bytesWritten + outcome.encryptedBytes);
+	return (
+		` This checkpoint added ${added} to .sessionport/store (${chunksWritten} new chunk${chunksWritten === 1 ? "" : "s"}, ` +
+		`${reused} already stored). Restoring it needs that store; use /checkpoint --self-contained for one file you can move elsewhere.`
+	);
+}
+
+function countSessions(count: number): string {
+	return `${count} session${count === 1 ? "" : "s"}`;
+}
+
+/** Human-readable size: bytes under 1 KiB, then KiB, MiB or GiB with one decimal. */
+export function formatSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} byte${bytes === 1 ? "" : "s"}`;
+	const units = ["KiB", "MiB", "GiB"] as const;
+	let value = bytes / 1024;
+	let unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+	return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 /**
@@ -200,6 +247,16 @@ export function reportCheckpointFailure(error: unknown): SessionPortNotification
 			return checkpointFailure("An artifact already exists at that path; nothing was overwritten.");
 		case "artifact-path":
 			return checkpointFailure("The artifact output path is not usable; no artifact was written.");
+		case "artifact-verify":
+			return checkpointFailure(
+				"The checkpoint did not read back exactly as written, so it was not saved; no artifact was written. Check the disk and try again.",
+			);
+		case "preflight-size":
+			return checkpointFailure(preflightSizeMessage(error));
+		case "preflight-disk":
+			return checkpointFailure(preflightDiskMessage(error));
+		case "delta-store":
+			return checkpointFailure(deltaCheckpointMessage(error as DeltaStoreError));
 		case "crypto":
 			return checkpointFailure(
 				cryptoFailureMessage(error, "The checkpoint could not be encrypted; no artifact was written."),
@@ -223,6 +280,53 @@ export function reportCheckpointFailure(error: unknown): SessionPortNotification
 			break;
 	}
 	return checkpointFailure("Checkpoint failed; no artifact was written.");
+}
+
+const MIB = 1024 * 1024;
+const preflightMiB = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`;
+
+/** Fixed copy with numbers only from the typed preflight facts (never the raw error message). */
+function preflightSizeMessage(error: unknown): string {
+	const facts = (error as CheckpointPreflightError).facts;
+	return `This project's sessions add up to ${preflightMiB(facts.payloadBytes)} (${facts.sessionCount} sessions, ${facts.messageCount} messages), above the ${preflightMiB(facts.maxPayloadBytes)} checkpoint limit. Nothing was written and no password was asked for. Choose a smaller retention option and try again.`;
+}
+
+function preflightDiskMessage(error: unknown): string {
+	const facts = (error as CheckpointPreflightError).facts;
+	const free = facts.freeBytes === undefined ? "unknown" : preflightMiB(facts.freeBytes);
+	return `The checkpoint can need up to ${preflightMiB(facts.worstCaseArtifactBytes)} of disk space and ${free} is free. Nothing was written and no password was asked for.`;
+}
+
+/** Fixed copy per delta-store code for /checkpoint (never the raw error text). */
+function deltaCheckpointMessage(error: DeltaStoreError): string {
+	switch (error.code) {
+		case "store-password-mismatch":
+			return "This project's checkpoint store was created with a different password. Use that password, or run /checkpoint --self-contained to write a full checkpoint with this one. Nothing was written.";
+		case "invalid-store-header":
+			return "This project's checkpoint store (.sessionport/store) is not readable. Run /checkpoint --self-contained to write a full checkpoint. Nothing was written.";
+		case "store-busy":
+			return "Another SessionPort checkpoint or store cleanup is using this project's checkpoint store right now. Try again when it finishes. Nothing was written.";
+		default:
+			return "The checkpoint store could not be updated; no checkpoint was written.";
+	}
+}
+
+/** Fixed copy per delta-store code for /restore. */
+function deltaRestoreMessage(error: DeltaStoreError): string {
+	switch (error.code) {
+		case "chunk-missing":
+			return "This delta checkpoint needs data from .sessionport/store that is missing, so nothing was imported and no sessions were changed.";
+		case "chunk-invalid":
+		case "payload-mismatch":
+			return "Data in .sessionport/store failed verification for this checkpoint, so nothing was imported and no sessions were changed.";
+		case "store-password-mismatch":
+			return "The checkpoint store beside this checkpoint was created with a different password; no sessions were changed.";
+		case "invalid-manifest":
+		case "invalid-store-header":
+			return "This delta checkpoint or its store is not readable; no sessions were changed.";
+		case "store-busy":
+			return "The checkpoint store is busy; no sessions were changed.";
+	}
 }
 
 function checkpointFailure(message: string): SessionPortNotification {
@@ -319,6 +423,7 @@ const CRYPTO_FAILURE_REASONS: Readonly<Record<CryptoErrorCode, string>> = {
 	"decompressed-limit-exceeded": "the session data exceeds the configured size limit",
 	"expansion-limit-exceeded": "the checkpoint data exceeds the configured compression ratio limit",
 	"gzip-error": "the checkpoint data could not be compressed or decompressed",
+	"brotli-error": "the compressed data is not a complete Brotli stream",
 };
 
 /**
@@ -538,6 +643,13 @@ export function reportRestoreFailure(error: unknown, executionStarted: boolean):
 			return restoreFailure("The artifact path is not usable; no sessions were changed.");
 		case "path-exists":
 			return restoreFailure("The artifact path is not usable for reading; no sessions were changed.");
+		case "delta-store":
+			return restoreFailure(deltaRestoreMessage(error as DeltaStoreError));
+		case "artifact-verify":
+		case "preflight-size":
+		case "preflight-disk":
+			// Checkpoint-only categories; never produced on the restore path.
+			return restoreFailure("Restore failed; no sessions were changed.");
 		case "authentication":
 			return restoreFailure("The checkpoint could not be authenticated; no sessions were changed.");
 		case "crypto":
@@ -713,6 +825,10 @@ type FailureCategory =
 	| "plan"
 	| "artifact-path"
 	| "path-exists"
+	| "artifact-verify"
+	| "preflight-size"
+	| "preflight-disk"
+	| "delta-store"
 	| "authentication"
 	| "crypto"
 	| "resource"
@@ -740,7 +856,14 @@ function classifyFailure(error: unknown): FailureCategory {
 	if (error instanceof ProjectDestinationError) return "destinations";
 	if (error instanceof SessionCollectionError) return "collection";
 	if (error instanceof RestorePlanError) return "plan";
-	if (error instanceof ArtifactFileError) return error.code === "path-exists" ? "path-exists" : "artifact-path";
+	if (error instanceof ArtifactFileError) {
+		if (error.code === "path-exists") return "path-exists";
+		return error.code === "verify-failed" ? "artifact-verify" : "artifact-path";
+	}
+	if (error instanceof DeltaStoreError) return "delta-store";
+	if (error instanceof CheckpointPreflightError) {
+		return error.code === "payload-too-large" ? "preflight-size" : "preflight-disk";
+	}
 	if (error instanceof CryptoContainerError) {
 		return error.code === "authentication-failed" ? "authentication" : "crypto";
 	}

@@ -68,6 +68,8 @@ import { installSessionPortCommands } from "../ui/sessionport-commands.tsx";
 import { createSessionPortSettingsUi } from "../ui/settings-dialog.tsx";
 import { installSessionPortSidebarActions } from "../ui/sidebar-actions.tsx";
 import { createSessionPortHandlers, type SessionPortPasswordProvider } from "./composition.ts";
+import { runStoreCleanup } from "./store-cleanup.ts";
+import { writeDeltaChunks } from "../orchestration/delta-checkpoint.ts";
 import type { SessionPortCloudAuthHandlers } from "./cloud-auth.ts";
 import { EXPERIMENTAL_CRYPTO_POLICY_DEFINITION } from "./experimental-profile.ts";
 
@@ -114,6 +116,8 @@ export async function installSessionPortWiring(
 	const cryptoFactory = await (options.createCryptoFactory ?? createExperimentalCryptoFactory)();
 	const idDeriver = await (options.createIdDeriver ?? createRemappedIdDeriver)();
 
+	const passwordProvider: SessionPortPasswordProvider =
+		options.requestPassword ?? ((mode, maxPasswordBytes) => showPasswordDialog(context, mode, maxPasswordBytes));
 	const checkpointRetentionUi = createCheckpointRetentionUi(context);
 	const restoreImportModeUi = createRestoreImportModeUi(context);
 	// Durable, plugin-scoped storage: the settings modal owns the toggle and the
@@ -159,24 +163,34 @@ export async function installSessionPortWiring(
 						message: "No older checkpoints to delete.",
 						variant: "info",
 					});
-					return;
+				} else {
+					const count = plan.older.length;
+					const confirmed = await context.ui.dialog.confirm({
+						title: "Delete older checkpoints?",
+						message:
+							`Delete ${count} older checkpoint${count === 1 ? "" : "s"} from .sessionport? ` +
+							"The newest checkpoint will be kept. This cannot be undone.",
+						label: { confirm: "Delete", cancel: "Cancel" },
+					});
+					if (confirmed !== true) return;
+					const deleted = await deleteCheckpointArtifacts(plan.older);
+					notify({
+						title: "Checkpoint cleanup",
+						message:
+							`Deleted ${deleted} older checkpoint${deleted === 1 ? "" : "s"}. ` +
+							"The newest checkpoint was kept.",
+						variant: "success",
+					});
 				}
-				const count = plan.older.length;
-				const confirmed = await context.ui.dialog.confirm({
-					title: "Delete older checkpoints?",
-					message:
-						`Delete ${count} older checkpoint${count === 1 ? "" : "s"} from .sessionport? ` +
-						"The newest checkpoint will be kept. This cannot be undone.",
-					label: { confirm: "Delete", cancel: "Cancel" },
-				});
-				if (confirmed !== true) return;
-				const deleted = await deleteCheckpointArtifacts(plan.older);
-				notify({
-					title: "Checkpoint cleanup",
-					message:
-						`Deleted ${deleted} older checkpoint${deleted === 1 ? "" : "s"}. ` +
-						"The newest checkpoint was kept.",
-					variant: "success",
+				// Format v2: chunks no remaining delta checkpoint uses, previewed
+				// with exact counts and deleted only after a second confirmation.
+				await runStoreCleanup({
+					projectDirectory,
+					cryptoFactory,
+					requestPassword: (purpose, maxPasswordBytes) => passwordProvider(purpose, maxPasswordBytes),
+					confirm: async ({ title, message }) =>
+						(await context.ui.dialog.confirm({ title, message, label: { confirm: "Delete", cancel: "Cancel" } })) === true,
+					notify,
 				});
 			} catch {
 				notify({
@@ -197,14 +211,14 @@ export async function installSessionPortWiring(
 		showRestoreReport: (model) => showRestoreReportDialog(context, model),
 		restoreReplacementUi: createRestoreReplacementUi(context),
 		resolveRecoveryArtifactPath,
-		requestPassword:
-			options.requestPassword ?? ((mode, maxPasswordBytes) => showPasswordDialog(context, mode, maxPasswordBytes)),
+		requestPassword: passwordProvider,
 		cryptoFactory,
 		idDeriver,
 		resolveCheckpointOutputPath,
 		resolveLatestCheckpointArtifact,
 		writeEncryptedArtifact,
 		readEncryptedArtifact,
+		writeDeltaChunks,
 	});
 
 	// Local-first default: no cloud controller/options/keyring/vault is touched.

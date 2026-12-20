@@ -35,7 +35,7 @@
  * - The three UI peers are required (no `peerDependenciesMeta`), so a default
  *   npm/bun consumer install now resolves `@opentui/*` and `solid-js` from the
  *   registry; the host-peer-supplied case still pins the exact tested versions
- *   (0.5.14 / 1.9.12) with a simulation-only legacy peer flag.
+ *   (0.9.18 / 1.9.12, plus @opencode/theme 2.6.6) with a simulation-only legacy peer flag.
  * - `Host.resolve` eagerly probes sibling entries (`server`, `rpc`); on Bun
  *   1.3.10 a missing sibling throws `ResolveMessage` (not `instanceof Error`),
  *   which the pinned loader rethrows. The directory/tui lookup itself is
@@ -90,12 +90,18 @@ export const PACKAGE_FILES_ALLOWLIST = ["tui.ts", "src/**", "dist/**", "tsconfig
  * long-session streaming serializer (`src/core/sessions/serialize-stream.ts`),
  * the 2026-11-13 checkpoint subagent-retention port
  * (`src/tui/adapters/session-retention.ts`), and the two native UI flows
- * (`checkpoint-retention-flow.ts`, `restore-import-mode-flow.ts`).
- * Re-measured, not inherited: `npm pack --dry-run --json` (89) and
- * `bun pm pack --dry-run` (92); both listings are pinned to this same value by
- * the whitelist tests.
+ * (`checkpoint-retention-flow.ts`, `restore-import-mode-flow.ts`), plus the
+ * 2026-12-20 checkpoint preflight (`src/tui/orchestration/checkpoint-preflight.ts`)
+ * and format v2: Brotli codec (`src/core/crypto/brotli-stream.ts`), delta
+ * store logic (`src/core/store/delta.ts`), store files
+ * (`src/tui/artifacts/chunk-store.ts`), delta orchestration
+ * (`src/tui/orchestration/delta-checkpoint.ts`) and store cleanup
+ * (`src/tui/wiring/store-cleanup.ts`).
+ * Re-measured, not inherited: `npm pack --dry-run --json` (98) on
+ * 2026-12-20; both listings are pinned to this same value by the whitelist
+ * tests.
  */
-export const EXPECTED_PACKED_FILE_COUNT = 92;
+export const EXPECTED_PACKED_FILE_COUNT = 99;
 export const EXPECTED_EXPORTS = { "./tui": "./dist/tui.js" } as const;
 /** Compiled bundle produced by `build:tui` (prepack) and shipped via `exports["./tui"]`. */
 export const BUILT_ENTRY_PATH = "dist/tui.js";
@@ -103,18 +109,20 @@ export const BUILT_ENTRY_PATH = "dist/tui.js";
 export const REQUIRED_EXTERNAL_IMPORTS = ["@opencode/plugin", "@opentui/solid", "solid-js"] as const;
 export const EXPECTED_DEPENDENCIES: Record<string, string> = {
 	"@napi-rs/keyring": "2.1.2",
-	"@opencode/plugin": "2.0.22",
+	"@opencode/plugin": "2.6.6",
 	"libsodium-wrappers-sumo": "0.8.4",
 	pako: "3.0.2",
 };
 export const EXPECTED_PEER_DEPENDENCIES: Record<string, string> = {
-	"@opentui/core": "0.5.14",
-	"@opentui/solid": "0.5.14",
+	"@opencode/theme": "2.6.6",
+	"@opentui/core": "0.9.18",
+	"@opentui/solid": "0.9.18",
 	"solid-js": "1.9.12",
 };
 export const EXPECTED_DEV_DEPENDENCIES: Record<string, string> = {
-	"@opentui/core": "0.5.14",
-	"@opentui/solid": "0.5.14",
+	"@opencode/theme": "2.6.6",
+	"@opentui/core": "0.9.18",
+	"@opentui/solid": "0.9.18",
 	"@types/node": "24.12.2",
 	"solid-js": "1.9.12",
 	typescript: "5.9.3",
@@ -154,6 +162,13 @@ export const REQUIRED_PACKED_PATHS = [
 	"src/core/restore/lineage.ts",
 	"src/tui/adapters/session-delete.ts",
 	"src/tui/adapters/session-reference-inventory.ts",
+	"src/core/crypto/brotli-stream.ts",
+	"src/core/store/delta.ts",
+	"src/core/sessions/compact.ts",
+	"src/tui/artifacts/chunk-store.ts",
+	"src/tui/orchestration/delta-checkpoint.ts",
+	"src/tui/wiring/store-cleanup.ts",
+	"src/tui/orchestration/checkpoint-preflight.ts",
 	"src/tui/orchestration/local-restore.ts",
 	"src/tui/orchestration/newreplacement-execution.ts",
 	"src/tui/ui/restore-replacement-dialog.tsx",
@@ -580,8 +595,8 @@ export function npmInstallArgs(tarballPath: string): string[] {
 }
 
 export function npmHostPeerInstallArgs(): string[] {
-	// Simulation-only relaxation: `@opentui/solid` 0.5.14 declares an exact
-	// solid-js 1.9.12 peer and the repository now pins the same 1.9.12, but the
+	// Simulation-only relaxation: `@opentui/solid` 0.9.18 declares a
+	// `^1.9.12` solid-js peer and the repository pins exactly 1.9.12, but the
 	// strict npm peer graph for the exact-pinned simulation has not been
 	// re-verified in this registry-free pass, so the legacy flag is retained.
 	// It is never used for the product baseline install.
@@ -593,8 +608,9 @@ export function npmHostPeerInstallArgs(): string[] {
 		"--omit=dev",
 		"--save-exact",
 		"--legacy-peer-deps",
-		"@opentui/core@0.5.14",
-		"@opentui/solid@0.5.14",
+		"@opencode/theme@2.6.6",
+		"@opentui/core@0.9.18",
+		"@opentui/solid@0.9.18",
 		"solid-js@1.9.12",
 	];
 }

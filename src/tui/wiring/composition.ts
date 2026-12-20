@@ -61,9 +61,12 @@ import {
 	snapshotJsonValue,
 	type ByteSource,
 	type CheckpointCryptoFactory,
+	type CheckpointPayload,
 	type JsonObject,
 	type SessionRecord,
 } from "../../core/contracts/index.ts";
+import { statfs } from "node:fs/promises";
+import * as path from "node:path";
 import { collectCheckpointPayload } from "../../core/sessions/index.ts";
 import { collectSessionMessages } from "../../core/sessions/collector.ts";
 import type { SessionCollectionPolicy, SessionDependencyReadPort } from "../../core/sessions/index.ts";
@@ -88,6 +91,7 @@ import {
 } from "../orchestration/newreplacement-execution.ts";
 import {
 	runCheckpointFlow,
+	runCheckpointPreflight,
 	runLocalRestore,
 	runRestoreExecution,
 	runRestorePreflightWithPasswordAttempts,
@@ -95,12 +99,15 @@ import {
 	type RestoreExecutionResult,
 } from "../orchestration/index.ts";
 import { requireCallable, isRecordValue } from "../orchestration/shared.ts";
+import { createDeltaAwareCryptoFactory, writeDeltaChunks } from "../orchestration/delta-checkpoint.ts";
 import { selectRestoreProject, type RestoreProjectDialog } from "../ui/restore-project-selector.ts";
 import type { RestoreReportPresentationModel } from "../ui/restore-report-flow.ts";
 import type { SessionPortCommandHandlers } from "../ui/sessionport-commands.tsx";
 import {
 	EXPERIMENTAL_COLLECTION_POLICY,
 	EXPERIMENTAL_CRYPTO_POLICY,
+	EXPERIMENTAL_CRYPTO_POLICY_DEFINITION,
+	EXPERIMENTAL_DELTA_STORE_SETTINGS,
 	EXPERIMENTAL_MAX_PASSWORD_BYTES,
 	EXPERIMENTAL_RETENTION_RECOMMENDATION_WINDOW_DAYS,
 	EXPERIMENTAL_SUBAGENT_RETENTION,
@@ -208,6 +215,17 @@ export interface SessionPortHandlerDependencies {
 	) => Promise<string | undefined>;
 	/** Exclusive encrypted-artifact writer (ciphertext only). */
 	readonly writeEncryptedArtifact: (targetPath: string, source: ByteSource) => Promise<number>;
+	/**
+	 * Free-space probe for the checkpoint preflight. Optional: the default uses
+	 * `statfs`; it resolves `undefined` (check skipped) where unsupported.
+	 */
+	readonly freeDiskBytes?: (directory: string) => Promise<number | undefined>;
+	/**
+	 * Format v2 delta writer (production: `writeDeltaChunks`). When absent,
+	 * every checkpoint is self-contained (the format v1 behavior), so fakes
+	 * never touch a real store.
+	 */
+	readonly writeDeltaChunks?: typeof writeDeltaChunks;
 	/** Lazy encrypted-artifact reader (no IO until iterated). */
 	readonly readEncryptedArtifact: (targetPath: string) => ByteSource;
 }
@@ -254,12 +272,35 @@ export function createSessionPortHandlers(dependencies: SessionPortHandlerDepend
 		if (dependencies.clock !== undefined) requireCallable(dependencies.clock, "clock");
 	}
 
+	// Format v2: restore must resolve delta manifests through the store beside
+	// the artifact. The reader is wrapped so each ByteSource it returns is
+	// mapped to its file, and the crypto factory is wrapped so openAndStage
+	// rebuilds the exact payload for delta checkpoints (self-contained
+	// artifacts pass through unchanged).
+	const artifactPaths = new WeakMap<object, string>();
+	const readEncryptedArtifact = (targetPath: string): ByteSource => {
+		const source = dependencies.readEncryptedArtifact(targetPath);
+		if (typeof targetPath === "string" && typeof source === "object" && source !== null) {
+			artifactPaths.set(source, path.resolve(targetPath));
+		}
+		return source;
+	};
+	const withDeltaRestore: SessionPortHandlerDependencies = {
+		...dependencies,
+		readEncryptedArtifact,
+		cryptoFactory: createDeltaAwareCryptoFactory(
+			dependencies.cryptoFactory,
+			(source) => artifactPaths.get(source),
+			EXPERIMENTAL_DELTA_STORE_SETTINGS,
+		),
+	};
+
 	return {
 		async checkpoint(rawInput: string | undefined): Promise<void> {
 			await runCheckpointCommand(dependencies, rawInput);
 		},
 		async restore(rawInput: string | undefined): Promise<void> {
-			await runRestoreCommand(dependencies, rawInput);
+			await runRestoreCommand(withDeltaRestore, rawInput);
 		},
 	};
 }
@@ -272,7 +313,7 @@ async function runCheckpointCommand(
 	dependencies: SessionPortHandlerDependencies,
 	rawInput: string | undefined,
 ): Promise<void> {
-	const explicitOutputPath = parseCheckpointOutputArgument(rawInput);
+	const { explicitOutputPath, selfContained, compact } = parseCheckpointArguments(rawInput);
 	try {
 		const activeDirectory = dependencies.getActiveDirectory();
 		if (typeof activeDirectory !== "string" || activeDirectory.trim().length === 0) {
@@ -330,10 +371,47 @@ async function runCheckpointCommand(
 			writeEncryptedArtifact: dependencies.writeEncryptedArtifact,
 			requestPassword: (purpose) => dependencies.requestPassword(purpose, EXPERIMENTAL_MAX_PASSWORD_BYTES),
 			...(explicitOutputPath !== undefined ? { explicitOutputPath } : {}),
+			...(compact ? { compact: true } : {}),
+			// Format v2: the default `/checkpoint` writes a delta checkpoint over
+			// the project's store. An explicit path (an export for elsewhere) or
+			// `--self-contained` writes one full artifact that needs no store.
+			...(selfContained || dependencies.writeDeltaChunks === undefined
+				? {}
+				: {
+						writeDelta: (payload: CheckpointPayload, password: Uint8Array, artifactPath: string) =>
+							dependencies.writeDeltaChunks!(payload, password, path.dirname(artifactPath), EXPERIMENTAL_DELTA_STORE_SETTINGS),
+					}),
+			// Exact payload size against the same cap seal enforces, and free disk
+			// space against the worst-case artifact, before the password prompt.
+			preflight: (payload) =>
+				runCheckpointPreflight({
+					payload,
+					limits: {
+						maxDecompressedBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.limits.maxDecompressedBytes,
+						maxArtifactBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.limits.maxArtifactBytes,
+						frameBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.framing.chunkBytes,
+					},
+					outputDirectory:
+						explicitOutputPath === undefined
+							? resolved.directory
+							: path.dirname(path.resolve(resolved.directory, explicitOutputPath)),
+					freeBytes: dependencies.freeDiskBytes ?? defaultFreeDiskBytes,
+				}),
 		});
 		dependencies.notify(reportCheckpointOutcome(outcome, retention.summary));
 	} catch (error) {
 		dependencies.notify(reportCheckpointFailure(error));
+	}
+}
+
+/** Free bytes available to this process at `directory`, or `undefined` when unknown. */
+async function defaultFreeDiskBytes(directory: string): Promise<number | undefined> {
+	try {
+		const stats = await statfs(directory);
+		const free = Number(stats.bavail) * Number(stats.bsize);
+		return Number.isSafeInteger(free) && free >= 0 ? free : undefined;
+	} catch {
+		return undefined;
 	}
 }
 
@@ -652,6 +730,40 @@ function isVerifiedSessionMissing(error: unknown): boolean {
  * whitespace and passed to the P-15 resolver verbatim (no flag parsing, no
  * shell expansion, no quote handling).
  */
+/** Flag that asks `/checkpoint` for one self-contained artifact instead of a delta checkpoint. */
+export const SELF_CONTAINED_FLAG = "--self-contained";
+/** Opt-in lossy checkpoint (owner-approved 2026-12-20): reasoning items are left out. */
+export const COMPACT_FLAG = "--compact";
+
+/**
+ * `/checkpoint` arguments: optional leading flags (`--self-contained`,
+ * `--compact`, in any order, each at most once), then an optional output
+ * path (trimmed, used verbatim). Any explicit path also means
+ * self-contained: an exported checkpoint must open without this project's
+ * store. A path that itself starts with `--` can follow a `--` separator.
+ */
+export function parseCheckpointArguments(rawInput: string | undefined): {
+	readonly explicitOutputPath: string | undefined;
+	readonly selfContained: boolean;
+	readonly compact: boolean;
+} {
+	let rest = rawInput?.trim() ?? "";
+	let selfContainedFlag = false;
+	let compact = false;
+	for (;;) {
+		const flag = [SELF_CONTAINED_FLAG, COMPACT_FLAG, "--"].find(
+			(candidate) => rest === candidate || rest.startsWith(`${candidate} `),
+		);
+		if (flag === undefined) break;
+		rest = rest.slice(flag.length).trim();
+		if (flag === "--") break;
+		if (flag === SELF_CONTAINED_FLAG) selfContainedFlag = true;
+		else compact = true;
+	}
+	const explicitOutputPath = parseCheckpointOutputArgument(rest);
+	return { explicitOutputPath, selfContained: selfContainedFlag || explicitOutputPath !== undefined, compact };
+}
+
 export function parseCheckpointOutputArgument(rawInput: string | undefined): string | undefined {
 	if (rawInput === undefined) return undefined;
 	const trimmed = rawInput.trim();

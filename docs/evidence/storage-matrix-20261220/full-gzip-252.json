@@ -1,0 +1,41 @@
+{
+  "step": "full-gzip",
+  "fixture": {
+    "sessions": 252,
+    "bytesPerSession": 860000,
+    "seed": 20261220,
+    "mutationRate": 0.2,
+    "spanDays": 60,
+    "endTime": 1797768000000,
+    "generatorVersion": 1
+  },
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "cpus": 4,
+    "date": "2026-12-20T16:36:00.288Z"
+  },
+  "collectSeconds": 14.01,
+  "mix": {
+    "sessions": 252,
+    "childSessions": 245,
+    "messages": 18930,
+    "childByteShare": 0.871,
+    "toolMiB": 155.43,
+    "reasoningMiB": 76.07,
+    "textMiB": 2.92,
+    "otherMiB": 11.79
+  },
+  "payloadMiB": 246.21,
+  "gzip6SingleStreamMiB": 96.37,
+  "gzip9SingleStreamMiB": 96.05,
+  "artifact": {
+    "artifactBytes": 101079110,
+    "sealSeconds": 11.41,
+    "openSeconds": 4.19,
+    "openedPayloadBytes": 258171067,
+    "artifactMiB": 96.4
+  },
+  "totalSeconds": 47.21,
+  "peakRssMiB": 2050.8
+}

@@ -11,6 +11,8 @@ export interface RestoreReplacementPreview {
 		readonly reason?: string;
 	}[];
 	readonly recoveryRequired: boolean;
+	/** The checkpoint was written with `/checkpoint --compact`. */
+	readonly compact?: boolean;
 }
 
 /** Display-safe outcomes; recoveryPath, when present, names a local encrypted artifact. */
@@ -381,6 +383,11 @@ function RestoreReplacementDialog(props: {
 				</text>
 			</box>
 
+			{props.preview.compact === true && (
+				<Notice color={props.theme?.text.feedback.warning.base} theme={props.theme}>
+					This is a compact checkpoint: sessions come back without the model's reasoning text. Everything else is restored.
+				</Notice>
+			)}
 			{props.preview.recoveryRequired && (
 				<Notice color={props.theme?.text.feedback.warning.base} theme={props.theme}>
 					A verified encrypted recovery backup is required before an existing session can be deleted.

@@ -245,8 +245,8 @@ describe("crypto container (PROVISIONAL envelope): fail closed", () => {
 			{ index: 9, value: 1, code: "unsupported-algorithm" },
 			{ index: 10, value: 199, code: "unknown-kdf-profile" },
 			{ index: 11, value: 2, code: "unsupported-algorithm" },
-			{ index: 12, value: 2, code: "unsupported-algorithm" },
-			{ index: 13, value: 1, code: "invalid-header" },
+			{ index: 12, value: 3, code: "unsupported-algorithm" }, // 1 = gzip and 2 = Brotli (format v2) are valid
+			{ index: 13, value: 4, code: "invalid-header" }, // 0x01 delta manifest and 0x02 compact are the format v2 flags
 			{ index: 14, value: 1, code: "invalid-header" },
 		];
 		for (const mutated of cases) {

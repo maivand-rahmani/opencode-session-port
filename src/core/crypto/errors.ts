@@ -28,7 +28,8 @@ export type CryptoErrorCode =
 	| "compressed-limit-exceeded"
 	| "decompressed-limit-exceeded"
 	| "expansion-limit-exceeded"
-	| "gzip-error";
+	| "gzip-error"
+	| "brotli-error";
 
 /** Fail-closed crypto container error carrying a stable machine-readable code. */
 export class CryptoContainerError extends Error {

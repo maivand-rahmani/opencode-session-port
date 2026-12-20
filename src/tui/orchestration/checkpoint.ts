@@ -13,6 +13,9 @@
  *       fail closed before any password, path, crypto, or write step
  *     → zero sessions ⇒ `no-sessions` outcome (P-04), before the password
  *       prompt, path resolution, crypto creation, and any filesystem write
+ *     → optional injected preflight (exact payload size against the policy
+ *       cap, free disk space against the worst-case artifact); a failure
+ *       propagates before the password prompt
  *     → requestPassword("checkpoint")
  *       → cancel ⇒ `canceled` outcome, before path resolution and write
  *     → resolveCheckpointOutputPath({ projectDirectory, explicitPath? }) (P-15)
@@ -60,12 +63,16 @@
 
 import {
 	collectCheckpointPayloadWithDependencies,
+	compactCheckpointPayload,
 	serializeCheckpointPayloadChunks,
+	type CompactStats,
 	type SessionCollectionPolicy,
 	type SessionDependencyReadPort,
 } from "../../core/sessions/index.ts";
-import type { ByteSource, CheckpointCryptoFactory, CryptoPolicy } from "../../core/contracts/index.ts";
+import type { ByteSource, CheckpointCryptoFactory, CheckpointPayload, CryptoPolicy } from "../../core/contracts/index.ts";
 import type { ResolveCheckpointOutputPathOptions } from "../artifacts/files.ts";
+import type { CheckpointPreflightFacts } from "./checkpoint-preflight.ts";
+import type { DeltaWriteResult, DeltaWriteStats } from "./delta-checkpoint.ts";
 import {
 	isRecordValue,
 	requireCallable,
@@ -94,6 +101,26 @@ export interface CheckpointFlowInput {
 	readonly requestPassword: PasswordProvider;
 	/** Optional explicit output-path override (P-15); omitted uses the default location. */
 	readonly explicitOutputPath?: string;
+	/**
+	 * Optional preflight run after collection and before the password prompt.
+	 * It may throw (for example `CheckpointPreflightError`) to stop the run
+	 * before any password, path, crypto, or write step; its facts are returned
+	 * with a written outcome.
+	 */
+	readonly preflight?: (payload: CheckpointPayload) => Promise<CheckpointPreflightFacts>;
+	/**
+	 * Format v2 delta checkpoint. When present, it runs after the password
+	 * prompt, path resolution, and crypto creation: it writes the store chunks
+	 * and returns the manifest, which is sealed with the delta-manifest flag and
+	 * written last. When absent, the self-contained payload is sealed.
+	 */
+	readonly writeDelta?: (payload: CheckpointPayload, password: Uint8Array, artifactPath: string) => Promise<DeltaWriteResult>;
+	/**
+	 * Compact checkpoint (owner-approved 2026-12-20, opt-in only): leave out
+	 * every reasoning content item after collection and before the preflight,
+	 * and mark the artifact with the authenticated compact flag.
+	 */
+	readonly compact?: boolean;
 }
 
 /** Low-level checkpoint outcome. No O-15 report format is implied. */
@@ -108,6 +135,14 @@ export type CheckpointOutcome =
 			readonly artifactPath: string;
 			readonly sessionCount: number;
 			readonly encryptedBytes: number;
+			/** Present when the caller injected a preflight. */
+			readonly preflight?: CheckpointPreflightFacts;
+			/** "delta" when a manifest over the store was written; "self-contained" otherwise. */
+			readonly format: "delta" | "self-contained";
+			/** Store accounting for a delta checkpoint. */
+			readonly delta?: DeltaWriteStats;
+			/** Present for a compact checkpoint: what was left out. */
+			readonly compact?: CompactStats;
 	  };
 
 /**
@@ -136,10 +171,23 @@ export async function runCheckpointFlow(
 	const projectID = requireNonEmptyString(input.projectID, "projectID");
 	requireNonEmptyString(input.projectDirectory, "projectDirectory");
 
-	const payload = await collectCheckpointPayloadWithDependencies(port, { projectID, policy: input.policy });
-	if (payload.sessions.length === 0) {
+	const collected = await collectCheckpointPayloadWithDependencies(port, { projectID, policy: input.policy });
+	if (collected.sessions.length === 0) {
 		// P-04: no empty checkpoints. Nothing is prompted, resolved, encrypted, or written.
 		return { status: "no-sessions" };
+	}
+	let payload: CheckpointPayload = collected;
+	let compact: CompactStats | undefined;
+	if (input.compact === true) {
+		const compacted = compactCheckpointPayload(collected);
+		payload = compacted.payload;
+		compact = compacted.stats;
+	}
+
+	let preflight: CheckpointPreflightFacts | undefined;
+	if (input.preflight !== undefined) {
+		requireCallable(input.preflight, "preflight");
+		preflight = await input.preflight(payload);
 	}
 
 	const password = await input.requestPassword("checkpoint");
@@ -160,15 +208,47 @@ export async function runCheckpointFlow(
 		// bounded chunks; `seal` consumes that ByteSource lazily, after its KDF.
 		// A long session therefore never materializes one whole-payload string or
 		// byte array, which was the memory spike that failed after the password.
-		const sealed = await crypto.seal(serializeCheckpointPayloadChunks(payload), password);
-		const encryptedBytes = await input.writeEncryptedArtifact(artifactPath, sealed);
+		let delta: DeltaWriteResult | undefined;
+		if (input.writeDelta !== undefined) {
+			requireCallable(input.writeDelta, "writeDelta");
+			// Chunks first; the manifest written below is the commit point.
+			delta = await input.writeDelta(payload, password, artifactPath);
+		}
+		const compactFlag = compact !== undefined ? { compact: true } : {};
+		let encryptedBytes: number;
+		try {
+			const sealed =
+				delta !== undefined
+					? await crypto.seal(singleChunk(delta.manifest), password, { deltaManifest: true, ...compactFlag })
+					: compact !== undefined
+						? await crypto.seal(serializeCheckpointPayloadChunks(payload), password, compactFlag)
+						: await crypto.seal(serializeCheckpointPayloadChunks(payload), password);
+			encryptedBytes = await input.writeEncryptedArtifact(artifactPath, sealed);
+		} finally {
+			// The manifest is published (or sealing or the write failed): the
+			// store lock taken for this checkpoint's chunks can go.
+			await delta?.release?.();
+		}
 		if (typeof encryptedBytes !== "number" || !Number.isSafeInteger(encryptedBytes) || encryptedBytes < 0) {
 			throw new TypeError("writeEncryptedArtifact must resolve with the exact non-negative integer byte count written");
 		}
-		return { status: "written", artifactPath, sessionCount: payload.sessions.length, encryptedBytes };
+		return {
+			status: "written",
+			artifactPath,
+			sessionCount: payload.sessions.length,
+			encryptedBytes,
+			...(preflight !== undefined ? { preflight } : {}),
+			format: delta === undefined ? "self-contained" : "delta",
+			...(delta !== undefined ? { delta: delta.stats } : {}),
+			...(compact !== undefined ? { compact } : {}),
+		};
 	} finally {
 		// Best-effort only (A-07): the password is zeroed after the sealed
 		// iterable has been consumed (or the write failed), never before.
 		zeroPasswordBestEffort(password);
 	}
+}
+
+async function* singleChunk(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
+	yield bytes;
 }

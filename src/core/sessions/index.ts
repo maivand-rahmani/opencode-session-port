@@ -47,3 +47,5 @@ export { serializeCheckpointPayload } from "./serialize.ts";
 export { serializeCheckpointPayloadChunks } from "./serialize-stream.ts";
 export { findUnsettledMessageReason } from "./unsettled.ts";
 export type { UnsettledMessageReason } from "./unsettled.ts";
+export { COMPACT_DROPPED_CONTENT_TYPE, compactCheckpointPayload } from "./compact.ts";
+export type { CompactStats } from "./compact.ts";

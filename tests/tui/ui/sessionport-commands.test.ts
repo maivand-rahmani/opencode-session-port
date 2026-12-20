@@ -44,16 +44,18 @@ describe("SessionPort command registration", () => {
 		expect(layerFactory?.().mode).toBe("global");
 		expect(commands.map((command) => command.id)).toEqual([
 			SESSIONPORT_COMMAND_IDS.checkpoint,
+			SESSIONPORT_COMMAND_IDS.checkpointCompact,
 			SESSIONPORT_COMMAND_IDS.restore,
 			SESSIONPORT_COMMAND_IDS.sync,
 		]);
-		expect(commands.map((command) => command.slash?.name)).toEqual(["checkpoint", "restore", "sync"]);
+		expect(commands.map((command) => command.slash?.name)).toEqual(["checkpoint", "checkpoint-compact", "restore", "sync"]);
 		expect(commands.every((command) => command.slash?.arguments === true)).toBe(true);
 		expect(commands.every((command) => command.group === "SessionPort")).toBe(true);
 		expect(commands.every((command) => command.bind === false)).toBe(true);
 		expect(commands.every((command) => command.palette === true)).toBe(true);
 		expect(commands.map((command) => command.description)).toEqual([
 			"Create a password-encrypted checkpoint of the current project's sessions.",
+			"Smaller checkpoint that leaves out the model's reasoning text; everything else is kept.",
 			"Preview and restore a checkpoint; confirm any local replacement.",
 			"Sign in to SessionPort cloud on this device.",
 		]);
@@ -85,6 +87,7 @@ describe("SessionPort command registration", () => {
 		const commands = layerFactory?.().commands ?? [];
 		expect(commands.map((command) => command.id)).toEqual([
 			SESSIONPORT_COMMAND_IDS.checkpoint,
+			SESSIONPORT_COMMAND_IDS.checkpointCompact,
 			SESSIONPORT_COMMAND_IDS.restore,
 		]);
 	});
@@ -171,8 +174,11 @@ describe("SessionPort command registration", () => {
 		await restore.run(rawRestore);
 		await sync.run(rawSync);
 		await checkpoint.run(undefined);
+		const compact = commands.find((command) => command.id === SESSIONPORT_COMMAND_IDS.checkpointCompact);
+		await compact!.run(undefined);
+		await compact!.run("  out.sessionport ");
 
-		expect(checkpointInputs).toEqual([rawCheckpoint, undefined]);
+		expect(checkpointInputs).toEqual([rawCheckpoint, undefined, "--compact", "--compact out.sessionport"]);
 		expect(restoreInputs).toEqual([rawRestore]);
 		expect(syncInputs).toEqual([rawSync]);
 	});

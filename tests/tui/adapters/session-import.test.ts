@@ -161,7 +161,7 @@ describe("probeSessionImportCapability", () => {
 	test("reports available when session.import is callable, without calling it", () => {
 		const { client, calls, sessionListCalls, projectListCalls } = createFakeImportClient();
 		const probe = probeSessionImportCapability(client);
-		expect(probe).toEqual({ available: true });
+		expect(probe).toEqual({ available: true, surface: "session.import" });
 		expect(calls.length).toBe(0);
 		expect(sessionListCalls.length).toBe(0);
 		expect(projectListCalls.length).toBe(0);
@@ -185,6 +185,47 @@ describe("probeSessionImportCapability", () => {
 			if (probe.available) throw new Error("unreachable");
 			expect(probe.reason).toContain("session.import");
 		}
+	});
+});
+
+describe("OpenCode 2.6.x import surface", () => {
+	test("prefers experimental.session.import when callable and calls it with its owner as receiver", async () => {
+		const calls: unknown[] = [];
+		const legacyCalls: unknown[] = [];
+		const experimentalSession = {
+			marker: "experimental-owner",
+			import(this: { marker: string }, input: unknown) {
+				calls.push({ input, receiver: this.marker });
+				return Promise.resolve(validImportResponse());
+			},
+		};
+		const client = {
+			experimental: { session: experimentalSession },
+			session: { import: (input: unknown) => (legacyCalls.push(input), Promise.resolve(validImportResponse())) },
+		};
+		expect(probeSessionImportCapability(client)).toEqual({ available: true, surface: "experimental.session.import" });
+		const adapter = createSessionImportAdapter(client);
+		const record = plannedRecord();
+		await adapter.importSession({ record, target: { directory: "C:/restore-target" } });
+		expect(calls).toHaveLength(1);
+		expect((calls[0] as { receiver: string }).receiver).toBe("experimental-owner");
+		expect(legacyCalls).toHaveLength(0);
+	});
+
+	test("falls back to the deprecated top-level session.import when experimental is absent or not callable", () => {
+		for (const experimental of [undefined, {}, { session: {} }, { session: { import: 1 } }]) {
+			const client = { experimental, session: { import: () => Promise.resolve(validImportResponse()) } };
+			expect(probeSessionImportCapability(client)).toEqual({ available: true, surface: "session.import" });
+		}
+	});
+
+	test("the 2.6.x surface keeps the same response hardening", async () => {
+		const client = { experimental: { session: { import: () => Promise.resolve({ data: validImportResponse() }) } } };
+		const adapter = createSessionImportAdapter(client);
+		const error = await captureRejection(() =>
+			adapter.importSession({ record: plannedRecord(), target: { directory: "C:/restore-target" } }),
+		);
+		expect(error.code).toBe("invalid-response");
 	});
 });
 

@@ -132,6 +132,7 @@ describe("runCheckpointFlow", () => {
 			artifactPath: ARTIFACT_PATH,
 			sessionCount: 1,
 			encryptedBytes: 5,
+			format: "self-contained",
 		});
 		expect(harness.events.events).toEqual([
 			"collect:sessions",
@@ -157,6 +158,34 @@ describe("runCheckpointFlow", () => {
 		// The password stayed intact while write consumed the sealed source, then was zeroed.
 		expect(harness.crypto.sealIterations[0]?.passwordIntact).toBe(true);
 		expect(Array.from(harness.password!)).toEqual([0, 0, 0, 0]);
+	});
+
+	test("compact leaves out reasoning items, seals with the compact flag, and reports what was dropped", async () => {
+		const withReasoning = {
+			...assistantMessage("msg_2"),
+			content: [
+				{ type: "reasoning", text: "private chain of thought" },
+				{ type: "text", text: "visible answer" },
+			],
+		};
+		const harness = createCheckpointHarness({ sessions: [sessionRecord("ses_a", [userMessage("msg_1"), withReasoning])] });
+
+		const outcome = await runCheckpointFlow(harness.port, { ...harness.input, compact: true });
+
+		expect(outcome).toMatchObject({ status: "written", compact: { reasoningItemsDropped: 1, messagesChanged: 1 } });
+		expect(harness.crypto.sealOptions).toEqual([{ compact: true }]);
+		const sealed = harness.crypto.sealIterations[0]!.plaintextText;
+		expect(sealed).not.toContain("private chain of thought");
+		expect(sealed).toContain("visible answer");
+	});
+
+	test("without compact, seal gets no options and reasoning stays", async () => {
+		const withReasoning = { ...assistantMessage("msg_2"), content: [{ type: "reasoning", text: "kept reasoning" }] };
+		const harness = createCheckpointHarness({ sessions: [sessionRecord("ses_a", [userMessage("msg_1"), withReasoning])] });
+		const outcome = await runCheckpointFlow(harness.port, harness.input);
+		expect(outcome).not.toHaveProperty("compact");
+		expect(harness.crypto.sealOptions).toEqual([undefined]);
+		expect(harness.crypto.sealIterations[0]!.plaintextText).toContain("kept reasoning");
 	});
 
 	test("zero sessions short-circuits before prompt, path, crypto, and write (P-04)", async () => {
@@ -320,6 +349,7 @@ describe("runCheckpointFlow", () => {
 			artifactPath: ARTIFACT_PATH,
 			sessionCount: 2,
 			encryptedBytes: 5,
+			format: "self-contained",
 		});
 
 		// The dependency was fetched only through the explicit dependency read,

@@ -1,0 +1,51 @@
+{
+  "sessions": 2000,
+  "mode": "all",
+  "caps": "product",
+  "environment": {
+    "runtime": "bun 1.4.5",
+    "platform": "linux x64",
+    "date": "2026-12-20T16:44:36.476Z"
+  },
+  "collectionPolicy": {
+    "sessionPageSize": 50,
+    "messagePageSize": 200,
+    "maxSessions": 1000,
+    "maxMessagesPerSession": 10000,
+    "maxTotalMessages": 50000
+  },
+  "cryptoLimits": {
+    "maxPasswordBytes": 4096,
+    "maxArtifactBytes": 587202560,
+    "maxCompressedBytes": 536870912,
+    "maxDecompressedBytes": 536870912,
+    "maxExpansionRatio": 128
+  },
+  "failed": true,
+  "failingStage": "retention",
+  "afterPassword": false,
+  "error": {
+    "name": "SessionCollectionError",
+    "code": "session-limit-exceeded",
+    "message": "Session retention snapshot for project \"prj_synthetic_storage_matrix\" exceeded SessionCollectionPolicy.maxSessions=1000; refusing to retain a truncated session list"
+  },
+  "userFacing": {
+    "title": "Checkpoint failed",
+    "message": "Collecting the project's sessions failed; no artifact was written. Reason: the session count exceeded the configured limit (session-limit-exceeded).",
+    "variant": "error"
+  },
+  "stages": [
+    {
+      "stage": "fixture",
+      "rssMiB": 150.6,
+      "seconds": 52.88
+    },
+    {
+      "stage": "retention",
+      "rssMiB": 150.6,
+      "seconds": 52.88
+    }
+  ],
+  "peakRssMiB": 150.6,
+  "totalSeconds": 52.89
+}

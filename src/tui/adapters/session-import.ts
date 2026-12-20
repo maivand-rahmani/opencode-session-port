@@ -1,6 +1,9 @@
 /**
  * Host import adapter: feature-detects and invokes the public TUI client
- * `context.client.session.import` method for one planned session record.
+ * import method for one planned session record: OpenCode 2.6.x
+ * `context.client.experimental.session.import` when callable, otherwise the
+ * OpenCode 2.0.x `context.client.session.import` (deprecated in 2.6.x). Both
+ * take the same `{ info, messages, location }` payload.
  *
  * V1 policy boundaries:
  * - O-12/OQ-12: the required capability is probed at restore start via
@@ -46,9 +49,11 @@ import {
 	HostAdapterError,
 	isObjectRecord,
 	requireNonEmptyString,
+	resolveNestedUnaryMethod,
 	resolveUnaryMethod,
 	type SessionImportCallInput,
 	type SessionImportResult,
+	type SessionImportSurface,
 } from "./host-client.ts";
 
 /** One import request: the final planned record plus the caller's explicit target. */
@@ -63,7 +68,9 @@ export interface SessionImportRequest {
 }
 
 /** Capability probe outcome (O-12). `reason` is technical detail for the caller's message. */
-export type SessionImportProbe = { readonly available: true } | { readonly available: false; readonly reason: string };
+export type SessionImportProbe =
+	| { readonly available: true; readonly surface: SessionImportSurface }
+	| { readonly available: false; readonly reason: string };
 
 /** Single-session import surface. One call per planned record; no batching or retry. */
 export interface SessionImportAdapter {
@@ -83,14 +90,30 @@ export interface SessionImportAdapter {
  * must stop without importing when `available` is false.
  */
 export function probeSessionImportCapability(client: unknown): SessionImportProbe {
-	const importMethod = resolveUnaryMethod<SessionImportCallInput>(client, "session", "import");
-	if (importMethod === undefined) {
+	const resolved = resolveSessionImportMethod(client);
+	if (resolved === undefined) {
 		return {
 			available: false,
-			reason: "The installed TUI client does not expose a callable session.import",
+			reason: "The installed TUI client exposes neither a callable experimental.session.import nor session.import",
 		};
 	}
-	return { available: true };
+	return { available: true, surface: resolved.surface };
+}
+
+/**
+ * Resolves the public import method: `experimental.session.import` (OpenCode
+ * 2.6.x) first, then the deprecated top-level `session.import` (OpenCode
+ * 2.0.x). Both take the same `{ info, messages, location }` payload and resolve
+ * the unwrapped `SessionInfo`; the response is re-proved either way.
+ */
+export function resolveSessionImportMethod(
+	client: unknown,
+): { readonly surface: SessionImportSurface; readonly call: (input: SessionImportCallInput) => Promise<unknown> } | undefined {
+	const experimental = resolveNestedUnaryMethod<SessionImportCallInput>(client, "experimental", "session", "import");
+	if (experimental !== undefined) return { surface: "experimental.session.import", call: experimental };
+	const legacy = resolveUnaryMethod<SessionImportCallInput>(client, "session", "import");
+	if (legacy !== undefined) return { surface: "session.import", call: legacy };
+	return undefined;
 }
 
 /**
@@ -100,13 +123,14 @@ export function probeSessionImportCapability(client: unknown): SessionImportProb
  * attempted through an unverified surface.
  */
 export function createSessionImportAdapter(client: unknown): SessionImportAdapter {
-	const importMethod = resolveUnaryMethod<SessionImportCallInput>(client, "session", "import");
-	if (importMethod === undefined) {
+	const resolved = resolveSessionImportMethod(client);
+	if (resolved === undefined) {
 		throw new HostAdapterError(
 			"capability-unavailable",
-			"The installed TUI client does not expose a callable session.import; refusing to import (no sessions were changed)",
+			"The installed TUI client exposes neither a callable experimental.session.import nor session.import; refusing to import (no sessions were changed)",
 		);
 	}
+	const importMethod = resolved.call;
 	return {
 		async importSession(request: SessionImportRequest): Promise<SessionImportResult> {
 			const response: unknown = await importMethod(buildSessionImportCall(request));

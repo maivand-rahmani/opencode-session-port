@@ -186,10 +186,20 @@ export interface SessionImportResult {
  * response is treated as confirmed.
  */
 export interface SessionImportClientLike {
+	/** OpenCode 2.6.x surface; preferred whenever it is callable. */
+	readonly experimental?: {
+		readonly session?: {
+			import?(input: SessionImportCallInput): Promise<unknown>;
+		};
+	};
+	/** OpenCode 2.0.x surface; deprecated in 2.6.x ("removed in the next minor"), still probed as a fallback. */
 	readonly session?: {
 		import?(input: SessionImportCallInput): Promise<unknown>;
 	};
 }
+
+/** Which public import surface a probe resolved. */
+export type SessionImportSurface = "experimental.session.import" | "session.import";
 
 /**
  * One `session.remove` call payload. The pinned v2.0.22 generated client
@@ -251,31 +261,44 @@ type _AssertHostSessionGetOutputIsDirectSessionInfo = AssertTrue<
 >;
 
 /**
- * The installed declaration must expose the import surface with a payload
- * shape compatible with `SessionImportCallInput` and a top-level `location`
- * target field. This pins the declaration side of the known
- * `SessionDomain`-vs-generated-client mismatch to the narrowest typed
- * boundary; runtime callability is still checked by the probe.
+ * The installed declaration must expose the preferred 2.6.x import surface
+ * (`experimental.session.import`) so that the narrow `SessionImportCallInput`
+ * the adapter sends is assignable to the declared input, including the
+ * top-level `location` target field. 2.6.x declares a strict `info` and
+ * loosens `messages` to `JsonValue[]`, so the two halves are pinned in the
+ * direction each one flows: the declared `info` must be a JSON object (the
+ * adapter forwards planned infos verbatim) and the adapter's `JsonObject[]`
+ * messages must fit the declared element type. Runtime callability is still
+ * checked by the probe, and the deprecated top-level `session.import` is
+ * probed as a fallback for 2.0.x hosts without a compile-time pin.
  */
-type _AssertHostImportClientCompatible = AssertTrue<HostTuiClient extends SessionImportClientLike ? true : false>;
-type _AssertHostImportInputCompatible = AssertTrue<
-	Parameters<HostTuiClient["session"]["import"]>[0] extends SessionImportCallInput ? true : false
+type HostExperimentalImport = HostTuiClient["experimental"]["session"]["import"];
+type HostExperimentalImportInput = Parameters<HostExperimentalImport>[0];
+/** The declared strict `info` must still be a JSON object, so verbatim planned infos keep their meaning. */
+type _AssertHostImportInfoIsJsonObject = AssertTrue<HostExperimentalImportInput["info"] extends JsonObject ? true : false>;
+/**
+ * The declared `messages` element must accept an arbitrary JSON object, so the
+ * adapter's verbatim JSON-object messages are never narrowed by the host
+ * declaration. (The host's JSON type uses mutable arrays and the repository's
+ * uses readonly ones, so the element is compared with itself rather than with
+ * the repository type.)
+ */
+type HostImportMessage = HostExperimentalImportInput["messages"][number];
+type _AssertHostImportMessagesAcceptJsonObjects = AssertTrue<
+	{ [key: string]: HostImportMessage } extends HostImportMessage ? true : false
 >;
 type _AssertHostImportInputHasLocationTarget = AssertTrue<
-	Parameters<HostTuiClient["session"]["import"]>[0] extends { location?: { directory: string } | null | undefined }
-		? true
-		: false
+	Parameters<HostExperimentalImport>[0] extends { location?: { directory: string } | null | undefined } ? true : false
 >;
 
 /**
- * The declared `session.import` output must keep exposing the fields the
- * adapter validates (`id`, `projectID`, `location.directory`); drift in those
- * fields is a compile error, not a silent runtime fallback. The declaration
- * type is the unwrapped `SessionInfo` (the raw `{ data }` envelope is already
- * unwrapped by the generated promise client), which is exactly what the
- * runtime guard in `session-import.ts` re-proves.
+ * The declared import output must keep exposing the fields the adapter
+ * validates (`id`, `projectID`, `location.directory`); drift in those fields
+ * is a compile error, not a silent runtime fallback. The declaration type is
+ * the unwrapped `SessionInfo`, which is exactly what the runtime guard in
+ * `session-import.ts` re-proves.
  */
-type HostImportOutput = Awaited<ReturnType<HostTuiClient["session"]["import"]>>;
+type HostImportOutput = Awaited<ReturnType<HostExperimentalImport>>;
 type _AssertHostImportOutputHasValidatedFields = AssertTrue<
 	HostImportOutput extends {
 		readonly id: string;
@@ -349,6 +372,21 @@ export function resolveUnaryMethod<Input>(client: unknown, container: string, me
 	if (typeof candidate !== "function") return undefined;
 	const callable = candidate as (...args: unknown[]) => unknown;
 	return async (input: Input) => Reflect.apply(callable, owner, [input]);
+}
+
+/**
+ * Resolves a method nested one level deeper than `resolveUnaryMethod`
+ * (`client[outer][container][method]`), with the same callability proof and
+ * receiver preservation (`client[outer][container]` is the receiver).
+ */
+export function resolveNestedUnaryMethod<Input>(
+	client: unknown,
+	outer: string,
+	container: string,
+	method: string,
+): UnaryMethod<Input> | undefined {
+	if (!isObjectRecord(client)) return undefined;
+	return resolveUnaryMethod<Input>(client[outer], container, method);
 }
 
 /** Requires a non-empty string or fails closed with `invalid-request`. */

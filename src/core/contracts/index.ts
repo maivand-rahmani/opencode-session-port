@@ -4,6 +4,7 @@ export { ARTIFACT_IDENTITY_BYTES } from "./crypto.ts";
 export type {
 	ArtifactIdentity,
 	AuthenticatedPayload,
+	SealOptions,
 	ByteSource,
 	CheckpointCrypto,
 	CheckpointCryptoFactory,
