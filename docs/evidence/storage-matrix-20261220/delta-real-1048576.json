@@ -1,0 +1,80 @@
+{
+  "step": "delta-real",
+  "targetChunkBytes": 1048576,
+  "environment": {
+    "runtime": "bun 1.3.10",
+    "platform": "linux x64",
+    "date": "2026-12-20T17:36:35.566Z"
+  },
+  "rows": [
+    {
+      "checkpoint": "day 0 (full)",
+      "sessions": 130,
+      "payloadMiB": 120.47,
+      "chunksReferenced": 189,
+      "chunksWritten": 189,
+      "chunkMiBWritten": 41.44,
+      "manifestMiB": 0.02,
+      "writtenThisCheckpointMiB": 41.45,
+      "deltaSeconds": 19.97,
+      "selfContainedBrotliMiB": 34.53,
+      "selfContainedSeconds": 39.9,
+      "storeChunkMiB": 41.44,
+      "storeChunkFiles": 189,
+      "restoreSeconds": 3.66,
+      "restoreByteExact": true
+    },
+    {
+      "checkpoint": "+1 day",
+      "sessions": 134,
+      "payloadMiB": 124.53,
+      "chunksReferenced": 195,
+      "chunksWritten": 13,
+      "chunkMiBWritten": 2.66,
+      "manifestMiB": 0.02,
+      "writtenThisCheckpointMiB": 2.68,
+      "deltaSeconds": 8.45,
+      "selfContainedBrotliMiB": 35.72,
+      "selfContainedSeconds": 42.19,
+      "storeChunkMiB": 44.1,
+      "storeChunkFiles": 202,
+      "restoreSeconds": 3.25,
+      "restoreByteExact": true
+    },
+    {
+      "checkpoint": "+7 days",
+      "sessions": 158,
+      "payloadMiB": 149.95,
+      "chunksReferenced": 233,
+      "chunksWritten": 46,
+      "chunkMiBWritten": 10.38,
+      "manifestMiB": 0.02,
+      "writtenThisCheckpointMiB": 10.4,
+      "deltaSeconds": 12.98,
+      "selfContainedBrotliMiB": 42.97,
+      "selfContainedSeconds": 49.42,
+      "storeChunkMiB": 54.47,
+      "storeChunkFiles": 248,
+      "restoreSeconds": 4.47,
+      "restoreByteExact": true
+    },
+    {
+      "checkpoint": "+30 days",
+      "sessions": 252,
+      "payloadMiB": 246.53,
+      "chunksReferenced": 377,
+      "chunksWritten": 151,
+      "chunkMiBWritten": 34.54,
+      "manifestMiB": 0.03,
+      "writtenThisCheckpointMiB": 34.58,
+      "deltaSeconds": 23.88,
+      "selfContainedBrotliMiB": 70.51,
+      "selfContainedSeconds": 80.82,
+      "storeChunkMiB": 89.01,
+      "storeChunkFiles": 399,
+      "restoreSeconds": 7.21,
+      "restoreByteExact": true
+    }
+  ],
+  "peakRssMiB": 4469.1
+}

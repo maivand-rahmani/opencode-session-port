@@ -7,7 +7,7 @@ claim that a target is met on real data. Re-measuring on the real database
 (read-only, `PRAGMA query_only = ON`) is still open.
 
 Raw results: `docs/evidence/storage-matrix-20261220/*.json` (one file per run).
-Scripts: `scripts/storage-matrix/{fixture,matrix,delta,scale,common}.ts`.
+Scripts: `scripts/storage-matrix/{fixture,matrix,delta,delta-real,scale,common}.ts`.
 
 ## 1. Environment and limits
 
@@ -112,6 +112,38 @@ make the store smaller than a full gzip artifact.
 Not measured: the owner's real activity rate (deltas scale with new messages
 per day); read-only SQL on `time.created` against the real database is the
 way to estimate it.
+
+## 4b. Format v2 as shipped (`aeab57f` and later, Bun 1.3.10)
+
+`scripts/storage-matrix/delta-real.ts` drives the real product code: the real
+`runCheckpointFlow` with `writeDeltaChunks`, the experimental profile (Argon2id
+ops 2 / 128 MiB, Brotli-9), the real atomic artifact writer, and restore
+through `createDeltaAwareCryptoFactory`. Same fixture and history as section 4.
+Every restore rebuilt the exact serialized payload and passed the manifest's
+SHA-256 and size check (`restoreByteExact: true` in every row).
+
+| Checkpoint | Sessions | Payload | Written, 256 KiB chunks | Written, 1 MiB chunks | Self-contained Brotli-9 instead | Store total (256 KiB / 1 MiB) | Restore (256 KiB) |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| day 0 (full) | 130 | 120.47 MiB | **44.08 MiB** (20.02 s) | 41.45 MiB (19.97 s) | 34.53 MiB (42.62 s) | 44.05 / 41.44 MiB | 3.77 s |
+| +1 day | 134 | 124.53 MiB | **1.93 MiB** (9.59 s) | 2.68 MiB (8.45 s) | 35.72 MiB (42.67 s) | 45.95 / 44.1 MiB | 3.47 s |
+| +7 days | 158 | 149.95 MiB | **9.55 MiB** (11.75 s) | 10.4 MiB (12.98 s) | 42.97 MiB (52.78 s) | 55.46 / 54.47 MiB | 4.82 s |
+| +30 days | 252 | 246.53 MiB | **35.65 MiB** (21.7 s) | 34.58 MiB (23.88 s) | 70.51 MiB (83.12 s) | 91.04 / 89.01 MiB | 7.69 s |
+
+After +30 days the 256 KiB store holds 1172 chunk files; the 1 MiB store holds
+399. Manifests are about 0.06 MiB. Peak RSS was
+4283.1 / 4469.1 MiB for the whole script, which also builds
+the self-contained artifact and restores each checkpoint in the same process.
+
+Chunk target decision: **256 KiB** (`DEFAULT_DELTA_CHUNK_TARGET_BYTES`). It
+writes less on the frequent case (+1 day: 1.93 vs 2.68 MiB) for a store
+about 2 MiB larger after 30 days. The manifest records each segment, so the
+target can change later without a format change.
+
+Read this table honestly: the first delta checkpoint (44.08 MiB) is
+larger than one self-contained Brotli-9 artifact (34.53 MiB), because
+chunks compress independently. The store wins from the second checkpoint on,
+and whenever more than one checkpoint is kept. `/checkpoint --self-contained`
+still writes one portable file.
 
 ## 5. Lossy compact variants (252 sessions)
 
