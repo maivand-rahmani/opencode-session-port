@@ -9,6 +9,7 @@
 
 import { describe, expect, test } from "bun:test";
 import { mkdir, readFile, readdir, rm, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
 import * as path from "node:path";
 import {
 	encodeJson,
@@ -47,7 +48,10 @@ import {
 const ARTIFACT_PATH = "C:/work/artifacts/checkpoint-local.sessionport";
 const PASSWORD = new TextEncoder().encode("test-only-password");
 const ARTIFACT_IDENTITY = Uint8Array.from({ length: 16 }, (_, index) => index + 7);
-const TEST_TEMP_ROOT = "C:/Users/PC/AppData/Local/Temp/opencode";
+// The OS temp directory (on the original Windows runner this resolved to the
+// same C:/Users/<user>/AppData/Local/Temp tree the literal path named). A
+// literal drive path is a relative directory on macOS and Linux.
+const TEST_TEMP_ROOT = path.join(tmpdir(), "opencode");
 
 function destinationProjects(): unknown {
 	return [{ id: TEST_DEST_PROJECT_ID, canonical: TEST_DEST_DIRECTORY, name: "Dest" }];
