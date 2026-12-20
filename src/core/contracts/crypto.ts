@@ -49,12 +49,26 @@ export interface AuthenticatedPayload {
 	 * Caller-owned copy; opaque; never secret. Not exposed on any failure path.
 	 */
 	readonly artifactIdentity: ArtifactIdentity;
+
+	/**
+	 * Format v2: true when the authenticated header marks the payload as a
+	 * delta manifest (session infos plus references to encrypted store chunks)
+	 * rather than a self-contained checkpoint payload. Absent or false for
+	 * every format v1 artifact.
+	 */
+	readonly deltaManifest?: boolean;
+}
+
+/** Options for `seal`. */
+export interface SealOptions {
+	/** Format v2: mark the artifact as a delta manifest (authenticated header flag). */
+	readonly deltaManifest?: boolean;
 }
 
 /** Crypto service contract. `create` requires an explicit, allow-listed policy; no default profile is implied. */
 export interface CheckpointCrypto {
 	/** Promise boundary permits asynchronous execution; it does not guarantee the synchronous KDF will not block. */
-	seal(plaintext: ByteSource, password: PasswordMaterial): Promise<ByteSource>;
+	seal(plaintext: ByteSource, password: PasswordMaterial, options?: SealOptions): Promise<ByteSource>;
 
 	/** Must reject until the entire artifact has authenticated and decompressed successfully. */
 	openAndStage(artifact: ByteSource, password: PasswordMaterial): Promise<AuthenticatedPayload>;

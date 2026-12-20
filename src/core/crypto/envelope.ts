@@ -23,7 +23,8 @@
  *   11      1     cipher id (1 = XChaCha20-Poly1305 secretstream)
  *   12      1     compression id (1 = gzip, RFC 1952; 2 = Brotli, RFC 7932 —
  *                 format v2, owner-approved 2026-12-20; readers accept both)
- *   13      1     flags (0; any other value rejected)
+ *   13      1     flags (0, or 0x01 = delta manifest — format v2,
+ *                 owner-approved 2026-12-20; any other bit rejected)
  *   14      2     reserved (0; any other value rejected)
  *   16      16    per-artifact Argon2id salt (must equal crypto_pwhash_SALTBYTES)
  *   32      16    per-artifact identity (O-22; random, authenticated, not secret)
@@ -77,6 +78,8 @@ export const ENVELOPE_COMPRESSION_GZIP = 1;
 export const ENVELOPE_COMPRESSION_BROTLI = 2;
 export type EnvelopeCompressionId = typeof ENVELOPE_COMPRESSION_GZIP | typeof ENVELOPE_COMPRESSION_BROTLI;
 export const ENVELOPE_FLAGS_NONE = 0;
+/** Format v2: the payload is a delta manifest that references encrypted store chunks. */
+export const ENVELOPE_FLAG_DELTA_MANIFEST = 0x01;
 
 /** Must equal crypto_secretstream_xchacha20poly1305_HEADERBYTES (asserted at runtime). */
 export const ENVELOPE_SECRETSTREAM_HEADER_BYTES = 24;
@@ -95,6 +98,8 @@ export interface EnvelopeHeaderFields {
 	readonly artifactIdentity: Uint8Array;
 	/** Compression id written at offset 12; gzip when omitted. */
 	readonly compressionId?: EnvelopeCompressionId;
+	/** Sets the delta-manifest flag bit (offset 13). */
+	readonly deltaManifest?: boolean;
 }
 
 export interface DecodedEnvelopeHeader {
@@ -108,6 +113,8 @@ export interface DecodedEnvelopeHeader {
 	readonly artifactIdentity: Uint8Array;
 	/** Authenticated compression id (gzip or Brotli). */
 	readonly compressionId: EnvelopeCompressionId;
+	/** Authenticated delta-manifest flag. */
+	readonly deltaManifest: boolean;
 }
 
 function invalidHeader(message: string): never {
@@ -141,7 +148,7 @@ export function encodeEnvelopeHeader(fields: EnvelopeHeaderFields): Uint8Array {
 	out[10] = profileCode;
 	out[11] = ENVELOPE_CIPHER_SECRETSTREAM_XCHACHA20POLY1305;
 	out[12] = compressionId;
-	out[13] = ENVELOPE_FLAGS_NONE;
+	out[13] = fields.deltaManifest === true ? ENVELOPE_FLAG_DELTA_MANIFEST : ENVELOPE_FLAGS_NONE;
 	out[14] = 0;
 	out[15] = 0;
 	out.set(salt, ENVELOPE_HEADER_SALT_OFFSET);
@@ -175,7 +182,8 @@ export function decodeEnvelopeHeader(bytes: Uint8Array): DecodedEnvelopeHeader {
 	if (compressionId !== ENVELOPE_COMPRESSION_GZIP && compressionId !== ENVELOPE_COMPRESSION_BROTLI) {
 		throw new CryptoContainerError("unsupported-algorithm", "unsupported compression id");
 	}
-	if (bytes[ENVELOPE_HEADER_FLAGS_OFFSET] !== ENVELOPE_FLAGS_NONE) invalidHeader("unknown header flags are not allowed");
+	const flags = bytes[ENVELOPE_HEADER_FLAGS_OFFSET]!;
+	if ((flags & ~ENVELOPE_FLAG_DELTA_MANIFEST) !== 0) invalidHeader("unknown header flags are not allowed");
 	if (bytes[ENVELOPE_HEADER_RESERVED_OFFSET] !== 0 || bytes[ENVELOPE_HEADER_RESERVED_OFFSET + 1] !== 0) {
 		invalidHeader("nonzero reserved header bytes are not allowed");
 	}
@@ -187,6 +195,7 @@ export function decodeEnvelopeHeader(bytes: Uint8Array): DecodedEnvelopeHeader {
 			ENVELOPE_IDENTITY_OFFSET + ENVELOPE_IDENTITY_BYTES,
 		),
 		compressionId,
+		deltaManifest: (flags & ENVELOPE_FLAG_DELTA_MANIFEST) !== 0,
 	};
 }
 

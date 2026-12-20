@@ -72,6 +72,7 @@ import type {
 	CheckpointCryptoFactory,
 	CryptoPolicy,
 	PasswordMaterial,
+	SealOptions,
 } from "../contracts/crypto.ts";
 import {
 	buildFrameAad,
@@ -138,7 +139,7 @@ export async function createCheckpointCryptoFactory(
 			// Unknown/absent policy ids fail closed here, before any crypto work.
 			resolvePolicyById(registry, policy);
 			return {
-				seal: (plaintext, password) => seal(registry, derivation, plaintext, password, policy),
+				seal: (plaintext, password, options) => seal(registry, derivation, plaintext, password, policy, options),
 				openAndStage: (artifact, password) => openAndStage(registry, derivation, artifact, password),
 			};
 		},
@@ -160,6 +161,7 @@ async function seal(
 	plaintext: ByteSource,
 	password: PasswordMaterial,
 	policy: CryptoPolicy,
+	options?: SealOptions,
 ): Promise<ByteSource> {
 	await requireSupportedSodiumRuntime();
 	// Re-resolve (cheap) so `seal` never uses a stale definition if the
@@ -193,6 +195,7 @@ async function seal(
 			salt,
 			artifactIdentity,
 			compressionId: definition.compression.codec === "brotli" ? ENVELOPE_COMPRESSION_BROTLI : ENVELOPE_COMPRESSION_GZIP,
+			deltaManifest: options?.deltaManifest === true,
 		});
 		return sealArtifactStream(definition, initiated.state, envelopeHeader, initiated.header, plaintext);
 	} finally {
@@ -699,5 +702,9 @@ async function openAndStage(
 	// authenticated header. This is the only return path, and it is reached
 	// only after the full stream, the required final tag, strict gzip
 	// end-of-input, and every bound check have passed.
-	return { bytes: payload, artifactIdentity: header.artifactIdentity };
+	return {
+		bytes: payload,
+		artifactIdentity: header.artifactIdentity,
+		...(header.deltaManifest ? { deltaManifest: true } : {}),
+	};
 }

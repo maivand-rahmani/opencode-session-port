@@ -161,3 +161,19 @@ function deepFreeze<T>(value: T): T {
 	}
 	return value;
 }
+
+/**
+ * Format v2 delta store settings (owner-approved 2026-12-20). The store's
+ * key derivation uses the same profile code and Argon2id costs as the
+ * experimental crypto profile, and one chunk may never decompress past the
+ * same decompressed cap. The chunk target is the implementation default in
+ * `core/store/delta.ts` (measured in the 2026-12-20 storage matrix).
+ */
+export const EXPERIMENTAL_DELTA_STORE_SETTINGS = deepFreeze({
+	kdf: {
+		profileCode: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.profileCode,
+		opsLimit: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.kdf.opsLimit,
+		memLimit: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.kdf.memLimit,
+	},
+	maxChunkPlaintextBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.limits.maxDecompressedBytes,
+});

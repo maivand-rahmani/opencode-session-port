@@ -132,6 +132,7 @@ describe("runCheckpointFlow", () => {
 			artifactPath: ARTIFACT_PATH,
 			sessionCount: 1,
 			encryptedBytes: 5,
+			format: "self-contained",
 		});
 		expect(harness.events.events).toEqual([
 			"collect:sessions",
@@ -320,6 +321,7 @@ describe("runCheckpointFlow", () => {
 			artifactPath: ARTIFACT_PATH,
 			sessionCount: 2,
 			encryptedBytes: 5,
+			format: "self-contained",
 		});
 
 		// The dependency was fetched only through the explicit dependency read,

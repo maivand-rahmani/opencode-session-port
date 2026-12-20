@@ -70,6 +70,7 @@ import {
 import type { ByteSource, CheckpointCryptoFactory, CheckpointPayload, CryptoPolicy } from "../../core/contracts/index.ts";
 import type { ResolveCheckpointOutputPathOptions } from "../artifacts/files.ts";
 import type { CheckpointPreflightFacts } from "./checkpoint-preflight.ts";
+import type { DeltaWriteResult, DeltaWriteStats } from "./delta-checkpoint.ts";
 import {
 	isRecordValue,
 	requireCallable,
@@ -105,6 +106,13 @@ export interface CheckpointFlowInput {
 	 * with a written outcome.
 	 */
 	readonly preflight?: (payload: CheckpointPayload) => Promise<CheckpointPreflightFacts>;
+	/**
+	 * Format v2 delta checkpoint. When present, it runs after the password
+	 * prompt, path resolution, and crypto creation: it writes the store chunks
+	 * and returns the manifest, which is sealed with the delta-manifest flag and
+	 * written last. When absent, the self-contained payload is sealed.
+	 */
+	readonly writeDelta?: (payload: CheckpointPayload, password: Uint8Array, artifactPath: string) => Promise<DeltaWriteResult>;
 }
 
 /** Low-level checkpoint outcome. No O-15 report format is implied. */
@@ -121,6 +129,10 @@ export type CheckpointOutcome =
 			readonly encryptedBytes: number;
 			/** Present when the caller injected a preflight. */
 			readonly preflight?: CheckpointPreflightFacts;
+			/** "delta" when a manifest over the store was written; "self-contained" otherwise. */
+			readonly format: "delta" | "self-contained";
+			/** Store accounting for a delta checkpoint. */
+			readonly delta?: DeltaWriteStats;
 	  };
 
 /**
@@ -179,7 +191,16 @@ export async function runCheckpointFlow(
 		// bounded chunks; `seal` consumes that ByteSource lazily, after its KDF.
 		// A long session therefore never materializes one whole-payload string or
 		// byte array, which was the memory spike that failed after the password.
-		const sealed = await crypto.seal(serializeCheckpointPayloadChunks(payload), password);
+		let delta: DeltaWriteResult | undefined;
+		if (input.writeDelta !== undefined) {
+			requireCallable(input.writeDelta, "writeDelta");
+			// Chunks first; the manifest written below is the commit point.
+			delta = await input.writeDelta(payload, password, artifactPath);
+		}
+		const sealed =
+			delta === undefined
+				? await crypto.seal(serializeCheckpointPayloadChunks(payload), password)
+				: await crypto.seal(singleChunk(delta.manifest), password, { deltaManifest: true });
 		const encryptedBytes = await input.writeEncryptedArtifact(artifactPath, sealed);
 		if (typeof encryptedBytes !== "number" || !Number.isSafeInteger(encryptedBytes) || encryptedBytes < 0) {
 			throw new TypeError("writeEncryptedArtifact must resolve with the exact non-negative integer byte count written");
@@ -190,10 +211,16 @@ export async function runCheckpointFlow(
 			sessionCount: payload.sessions.length,
 			encryptedBytes,
 			...(preflight !== undefined ? { preflight } : {}),
+			format: delta === undefined ? "self-contained" : "delta",
+			...(delta !== undefined ? { delta: delta.stats } : {}),
 		};
 	} finally {
 		// Best-effort only (A-07): the password is zeroed after the sealed
 		// iterable has been consumed (or the write failed), never before.
 		zeroPasswordBestEffort(password);
 	}
+}
+
+async function* singleChunk(bytes: Uint8Array): AsyncGenerator<Uint8Array> {
+	yield bytes;
 }
