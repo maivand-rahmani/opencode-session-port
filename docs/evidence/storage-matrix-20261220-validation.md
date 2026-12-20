@@ -29,6 +29,11 @@ this branch. None is in code this branch touched.
   the Windows credential vault and its stdin framing, and the others stop at
   the same decode.
 
+On GitHub's ubuntu-24.04 runner (pull request #1, first run) the same 10
+failed plus one more in paused code: `tests/cloud/auth/session-owner.test.ts`,
+"session owner lock primitive > release fails closed when the nonce file
+identity is replaced" (1512 pass, 11 fail). It passes in this container.
+
 The `compiled TUI bundle > native keyring stays external` check failed once
 on Linux earlier in this work and passed in this run. It is listed so a
 repeat failure is recognized.
