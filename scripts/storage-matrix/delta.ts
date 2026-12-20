@@ -242,15 +242,6 @@ export async function runDeltaMatrix(fixture: Fixture, work: string) {
 		{ label: "+7 days", at: day0 + 7 * day },
 		{ label: "+30 days", at: day0 + 30 * day },
 	];
-	// Reference: full gzip-6 artifact size via the real container at each cutoff.
-	const payloads: CheckpointPayload[] = [];
-	const fullArtifacts: number[] = [];
-	for (const cutoff of cutoffs) {
-		const payload = await collectAll(createFixturePort(fixture, cutoff.at), fixture.projectID);
-		payloads.push(payload);
-		const sealed = await sealAndWrite(payload, work, `full-${cutoff.at}.sessionport`);
-		fullArtifacts.push(sealed.artifactBytes);
-	}
 	const salt = sodium.randombytes_buf(sodium.crypto_pwhash_SALTBYTES);
 	const kdfStarted = performance.now();
 	const master = sodium.crypto_pwhash(
@@ -273,27 +264,32 @@ export async function runDeltaMatrix(fixture: Fixture, work: string) {
 		{ codec: "brotli9", target: 1024 * 1024 },
 		{ codec: "gzip6", target: 256 * 1024 },
 	];
-	const rows = [];
-	for (const variant of variants) {
-		const store = new PrototypeStore(join(work, `${variant.codec}-${variant.target}`), variant.codec, variant.target, keys);
-		let previous: Manifest | undefined;
-		const steps = [];
-		const started = performance.now();
-		for (let index = 0; index < cutoffs.length; index++) {
+	const lanes = variants.map((variant) => ({
+		variant,
+		store: new PrototypeStore(join(work, `${variant.codec}-${variant.target}`), variant.codec, variant.target, keys),
+		previous: undefined as Manifest | undefined,
+		steps: [] as Record<string, unknown>[],
+	}));
+	// One cutoff at a time: collect the history once, run every variant's
+	// checkpoint on it, verify each restore byte-for-byte, then drop it.
+	for (let index = 0; index < cutoffs.length; index++) {
+		const payload = await collectAll(createFixturePort(fixture, cutoffs[index]!.at), fixture.projectID);
+		const sealed = await sealAndWrite(payload, work, `full-${index}.sessionport`);
+		const expected = await serializeToBuffer(payload);
+		for (const lane of lanes) {
 			const name = `manifest-${index}`;
 			const stepStarted = performance.now();
-			const written = checkpoint(store, payloads[index]!, previous, name);
+			const written = checkpoint(lane.store, payload, lane.previous, name);
 			const writeSeconds = Number(((performance.now() - stepStarted) / 1000).toFixed(2));
 			const restoreStarted = performance.now();
-			const rebuilt = restore(store, name);
+			const rebuilt = restore(lane.store, name);
 			const restoreSeconds = Number(((performance.now() - restoreStarted) / 1000).toFixed(2));
-			const expected = await serializeToBuffer(payloads[index]!);
 			const actual = Buffer.from(serializeCheckpointPayload(rebuilt));
 			if (!actual.equals(expected)) throw new Error(`delta restore mismatch at ${cutoffs[index]!.label}`);
-			const usage = store.diskUsage();
-			steps.push({
+			const usage = lane.store.diskUsage();
+			lane.steps.push({
 				checkpoint: cutoffs[index]!.label,
-				sessions: payloads[index]!.sessions.length,
+				sessions: payload.sessions.length,
 				payloadMiB: mib(expected.byteLength),
 				newMessages: written.newMessages,
 				reusedMessages: written.reusedMessages,
@@ -302,7 +298,7 @@ export async function runDeltaMatrix(fixture: Fixture, work: string) {
 				addedChunkMiB: mib(written.newChunkBytes),
 				manifestMiB: mib(written.manifestBytes),
 				addedTotalMiB: mib(written.newChunkBytes + written.manifestBytes),
-				fullGzip6ArtifactMiB: mib(fullArtifacts[index]!),
+				fullGzip6ArtifactMiB: mib(sealed.artifactBytes),
 				storeLogicalMiB: mib(usage.logicalBytes),
 				storeAllocatedMiB: mib(usage.allocatedBytes),
 				storeFiles: usage.files,
@@ -310,10 +306,10 @@ export async function runDeltaMatrix(fixture: Fixture, work: string) {
 				restoreSeconds,
 				restoreByteExact: true,
 			});
-			previous = written.manifest;
+			lane.previous = written.manifest;
+			console.error(`delta ${cutoffs[index]!.label} ${lane.variant.codec} ${lane.variant.target} done`);
 		}
-		rows.push({ codec: variant.codec, targetChunkKiB: variant.target / 1024, totalSeconds: Number(((performance.now() - started) / 1000).toFixed(1)), steps });
-		console.error(`delta ${variant.codec} ${variant.target} done`);
 	}
+	const rows = lanes.map((lane) => ({ codec: lane.variant.codec, targetChunkKiB: lane.variant.target / 1024, steps: lane.steps }));
 	return { kdfSeconds, cutoffs: cutoffs.map((cutoff) => ({ label: cutoff.label, at: new Date(cutoff.at).toISOString() })), rows };
 }
