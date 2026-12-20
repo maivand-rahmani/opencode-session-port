@@ -1,9 +1,9 @@
 # SessionPort 0.2.0 — release notes (2026-12-20)
 
-**Status: PREPARED, not published.** `opencode-session-port@0.1.9` stays the npm
-`latest` until the owner approves this release and the protected Release
-workflow publishes it. This file is updated with the publication receipt
-afterwards.
+**Status: PUBLISHED on 2026-12-20.** The protected Release workflow published
+`opencode-session-port@0.2.0` to npm from tag `v0.2.0` (commit `d2a07a5`), and
+it became the npm `latest`. 0.2.1 replaces it; see
+[local-release-0.2.1.md](local-release-0.2.1.md).
 
 ## Why 0.2.0 and not 0.1.10
 

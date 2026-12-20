@@ -2,7 +2,7 @@
 
 Local-first encrypted checkpoint and restore for OpenCode sessions.
 
-**Local-first 0.2.0 (prepared).** `opencode-session-port` 0.1.9 is the current npm `latest`; 0.2.0 adds OpenCode 2.6.6 support and format v2 delta checkpoints and is published once the owner approves it. See the [npm package](https://www.npmjs.com/package/opencode-session-port) and the [0.2.0 release notes](docs/local-release-0.2.0.md).
+**Local-first 0.2.1 (prepared).** `opencode-session-port` 0.2.0 is the current npm `latest`; it adds OpenCode 2.6.6 support and format v2 delta checkpoints. 0.2.1 fixes the project check when OpenCode is opened in a subfolder or symlinked folder, and is published once the owner approves it. See the [npm package](https://www.npmjs.com/package/opencode-session-port) and the [0.2.1 release notes](docs/local-release-0.2.1.md).
 
 SessionPort saves a project's session state to a password-protected artifact and restores it on Windows, macOS, or Linux. This release is for local self-use. SessionPort does **not** provide a hosted cloud service and its built-in cloud sync is paused; the encrypted artifact is a normal file, so you can store it in your own cloud drive and restore it on another supported machine.
 
@@ -140,7 +140,8 @@ This does **not** prevent using your own cloud storage: the encrypted `.sessionp
 
 ## Documentation
 
-- [docs/local-release-0.2.0.md](docs/local-release-0.2.0.md) - prepared 0.2.0 release notes, release path, and what was not verified.
+- [docs/local-release-0.2.1.md](docs/local-release-0.2.1.md) - prepared 0.2.1 release notes, release path, and what was not verified.
+- [docs/local-release-0.2.0.md](docs/local-release-0.2.0.md) - published 0.2.0 release notes (current npm `latest`).
 - [docs/local-release-0.1.9.md](docs/local-release-0.1.9.md) - published 0.1.9 release policy and receipt (current npm `latest`).
 - [docs/local-release-0.1.8.md](docs/local-release-0.1.8.md) - published 0.1.8 release policy and receipt, retained as historical.
 - [docs/local-release-0.1.7.md](docs/local-release-0.1.7.md) - published 0.1.7 release policy and receipt, retained as historical.
