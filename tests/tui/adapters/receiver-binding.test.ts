@@ -279,7 +279,7 @@ describe("receiver-dependent session.import through the import adapter", () => {
 
 	test("probeSessionImportCapability reports available without invoking the method", () => {
 		const { client, calls } = createReceiverDependentImportClient({ hostResponse: { id: "unused" } });
-		expect(probeSessionImportCapability(client)).toEqual({ available: true });
+		expect(probeSessionImportCapability(client)).toEqual({ available: true, surface: "session.import" });
 		expect(calls.length).toBe(0);
 	});
 });

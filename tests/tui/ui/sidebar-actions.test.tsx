@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import * as openTui from "@opentui/solid";
+import { RGBA } from "@opentui/core";
 import { SESSIONPORT_COMMAND_IDS } from "../../../src/tui/ui/sessionport-commands.tsx";
 import {
 	installSessionPortSidebarActions,
@@ -30,13 +31,16 @@ function createHarness(enabled: () => boolean = () => true): {
 				dispatched.push(id);
 			},
 		},
+		// The resolved theme hands out RGBA values (`text.muted: RGBA`,
+		// `action.primary.state(): RGBA`); @opentui/core 0.9.x clones `fg`
+		// as RGBA, so the fake must use real RGBA values too.
 		theme: {
 			text: {
-				muted: { base: "#888888" },
+				muted: RGBA.fromHex("#888888"),
 				action: {
 					primary: {
-						base: "#ffffff",
-						state: () => "#ffffff",
+						base: RGBA.fromHex("#ffffff"),
+						state: () => RGBA.fromHex("#ffffff"),
 					},
 				},
 			},
