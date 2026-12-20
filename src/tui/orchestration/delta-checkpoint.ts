@@ -58,6 +58,7 @@ import {
 	type StoreKeys,
 } from "../../core/store/delta.ts";
 import {
+	chunkExists,
 	ensureStoreHeader,
 	listStoreFiles,
 	readChunkBytes,
@@ -134,8 +135,10 @@ export async function writeDeltaChunks(
 		{ profileCode: settings.kdf.profileCode, salt },
 		async (chunk) => {
 			chunksReferenced += 1;
-			const sealed = sealChunk(keys, chunk);
-			const written = await writeChunkIfAbsent(storeDirectory, chunk.id, sealed);
+			// Content addressed: an existing file already holds this exact
+			// plaintext, so it is neither compressed nor encrypted again.
+			if (await chunkExists(storeDirectory, chunk.id)) return;
+			const written = await writeChunkIfAbsent(storeDirectory, chunk.id, sealChunk(keys, chunk));
 			if (written > 0) {
 				chunksWritten += 1;
 				bytesWritten += written;

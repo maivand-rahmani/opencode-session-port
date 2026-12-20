@@ -88,6 +88,18 @@ export async function ensureStoreHeader(storeDirectory: string, header: StoreHea
 	}
 }
 
+/** True when a regular file already holds chunk `id` (content addressed: same id, same content). */
+export async function chunkExists(storeDirectory: string, id: string): Promise<boolean> {
+	try {
+		const stats = await lstat(chunkPath(storeDirectory, id));
+		if (stats.isFile()) return true;
+		throw new DeltaStoreError("chunk-invalid", "a chunk path is occupied by something that is not a regular file");
+	} catch (error) {
+		if (isErrno(error, "ENOENT")) return false;
+		throw error;
+	}
+}
+
 /** Writes one sealed chunk unless a file with its id already exists. Returns bytes written (0 when present). */
 export async function writeChunkIfAbsent(storeDirectory: string, id: string, sealed: Uint8Array): Promise<number> {
 	const target = chunkPath(storeDirectory, id);
