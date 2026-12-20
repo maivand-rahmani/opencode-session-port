@@ -33,7 +33,13 @@ export interface CryptoPolicyDefinition {
 		readonly memLimit: number;
 	};
 	readonly compression: {
-		/** zlib level (-1 default, 0..9) or undefined for the library default. */
+		/**
+		 * Codec written by `seal`: `"gzip"` (compression id 1, the default when
+		 * omitted) or `"brotli"` (compression id 2, format v2). `openAndStage`
+		 * reads either, whatever the policy's codec.
+		 */
+		readonly codec?: "gzip" | "brotli";
+		/** gzip: zlib level (-1 default, 0..9); Brotli: quality 0..11 (default 9). Undefined uses the default. */
 		readonly level?: number | undefined;
 	};
 	readonly framing: {
@@ -104,8 +110,15 @@ function normalizeDefinition(raw: unknown, bounds: SodiumPolicyBounds): CryptoPo
 	const memLimit = requireSafeInteger(kdf["memLimit"], "kdf.memLimit", bounds.memLimitMin, Number.MAX_SAFE_INTEGER);
 
 	const compression = asRecord(source["compression"], "policy definition compression");
+	const codec = compression["codec"] ?? "gzip";
+	if (codec !== "gzip" && codec !== "brotli") invalid('compression.codec must be "gzip" or "brotli"');
 	const level = compression["level"];
-	const normalizedLevel = level === undefined ? undefined : requireSafeInteger(level, "compression.level", -1, 9);
+	const normalizedLevel =
+		level === undefined
+			? undefined
+			: codec === "brotli"
+				? requireSafeInteger(level, "compression.level", 0, 11)
+				: requireSafeInteger(level, "compression.level", -1, 9);
 
 	const framing = asRecord(source["framing"], "policy definition framing");
 	const maxChunkBytes = FRAME_MAX_CIPHERTEXT_BYTES - bounds.ciphertextOverheadBytes;
@@ -138,7 +151,7 @@ function normalizeDefinition(raw: unknown, bounds: SodiumPolicyBounds): CryptoPo
 		id,
 		profileCode,
 		kdf: Object.freeze({ opsLimit, memLimit }),
-		compression: Object.freeze({ level: normalizedLevel }),
+		compression: Object.freeze({ codec, level: normalizedLevel }),
 		framing: Object.freeze({ chunkBytes }),
 		limits: Object.freeze({
 			maxPasswordBytes,

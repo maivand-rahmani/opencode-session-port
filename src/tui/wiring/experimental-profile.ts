@@ -119,8 +119,12 @@ export const EXPERIMENTAL_CRYPTO_POLICY_DEFINITION: CryptoPolicyDefinition = dee
 		opsLimit: 2,
 		memLimit: 128 * 1024 * 1024,
 	},
+	// Format v2 (owner-approved 2026-12-20): new artifacts are written with
+	// Brotli quality 9 (compression id 2). gzip (id 1) artifacts written
+	// before this change still open under the same profile code.
 	compression: {
-		level: undefined,
+		codec: "brotli",
+		level: 9,
 	},
 	framing: {
 		chunkBytes: 64 * 1024,

@@ -21,7 +21,8 @@
  *   9       1     KDF algorithm id (2 = crypto_pwhash_ALG_ARGON2ID13)
  *   10      1     allow-listed KDF profile code (1..255)
  *   11      1     cipher id (1 = XChaCha20-Poly1305 secretstream)
- *   12      1     compression id (1 = gzip, RFC 1952)
+ *   12      1     compression id (1 = gzip, RFC 1952; 2 = Brotli, RFC 7932 —
+ *                 format v2, owner-approved 2026-12-20; readers accept both)
  *   13      1     flags (0; any other value rejected)
  *   14      2     reserved (0; any other value rejected)
  *   16      16    per-artifact Argon2id salt (must equal crypto_pwhash_SALTBYTES)
@@ -72,6 +73,9 @@ export const ENVELOPE_PROFILE_CODE_MAX = 255;
 export const ENVELOPE_KDF_ARGON2ID13 = 2;
 export const ENVELOPE_CIPHER_SECRETSTREAM_XCHACHA20POLY1305 = 1;
 export const ENVELOPE_COMPRESSION_GZIP = 1;
+/** Format v2 (2026-12-20): Brotli. Readers accept gzip (1) and Brotli (2). */
+export const ENVELOPE_COMPRESSION_BROTLI = 2;
+export type EnvelopeCompressionId = typeof ENVELOPE_COMPRESSION_GZIP | typeof ENVELOPE_COMPRESSION_BROTLI;
 export const ENVELOPE_FLAGS_NONE = 0;
 
 /** Must equal crypto_secretstream_xchacha20poly1305_HEADERBYTES (asserted at runtime). */
@@ -89,6 +93,8 @@ export interface EnvelopeHeaderFields {
 	readonly salt: Uint8Array;
 	/** Per-artifact O-22 identity; must be exactly `ARTIFACT_IDENTITY_BYTES`; copied. */
 	readonly artifactIdentity: Uint8Array;
+	/** Compression id written at offset 12; gzip when omitted. */
+	readonly compressionId?: EnvelopeCompressionId;
 }
 
 export interface DecodedEnvelopeHeader {
@@ -100,6 +106,8 @@ export interface DecodedEnvelopeHeader {
 	 * (not secret); the caller must not mutate the returned copy.
 	 */
 	readonly artifactIdentity: Uint8Array;
+	/** Authenticated compression id (gzip or Brotli). */
+	readonly compressionId: EnvelopeCompressionId;
 }
 
 function invalidHeader(message: string): never {
@@ -109,6 +117,10 @@ function invalidHeader(message: string): never {
 /** Encodes a fresh 48-byte envelope header. Ownership transfers to the caller. */
 export function encodeEnvelopeHeader(fields: EnvelopeHeaderFields): Uint8Array {
 	const { profileCode, salt, artifactIdentity } = fields;
+	const compressionId = fields.compressionId ?? ENVELOPE_COMPRESSION_GZIP;
+	if (compressionId !== ENVELOPE_COMPRESSION_GZIP && compressionId !== ENVELOPE_COMPRESSION_BROTLI) {
+		invalidHeader("compression id is not a supported value");
+	}
 	if (
 		!Number.isSafeInteger(profileCode) ||
 		profileCode < ENVELOPE_PROFILE_CODE_MIN ||
@@ -128,7 +140,7 @@ export function encodeEnvelopeHeader(fields: EnvelopeHeaderFields): Uint8Array {
 	out[9] = ENVELOPE_KDF_ARGON2ID13;
 	out[10] = profileCode;
 	out[11] = ENVELOPE_CIPHER_SECRETSTREAM_XCHACHA20POLY1305;
-	out[12] = ENVELOPE_COMPRESSION_GZIP;
+	out[12] = compressionId;
 	out[13] = ENVELOPE_FLAGS_NONE;
 	out[14] = 0;
 	out[15] = 0;
@@ -159,7 +171,8 @@ export function decodeEnvelopeHeader(bytes: Uint8Array): DecodedEnvelopeHeader {
 	if (bytes[11] !== ENVELOPE_CIPHER_SECRETSTREAM_XCHACHA20POLY1305) {
 		throw new CryptoContainerError("unsupported-algorithm", "unsupported cipher id");
 	}
-	if (bytes[12] !== ENVELOPE_COMPRESSION_GZIP) {
+	const compressionId = bytes[12];
+	if (compressionId !== ENVELOPE_COMPRESSION_GZIP && compressionId !== ENVELOPE_COMPRESSION_BROTLI) {
 		throw new CryptoContainerError("unsupported-algorithm", "unsupported compression id");
 	}
 	if (bytes[ENVELOPE_HEADER_FLAGS_OFFSET] !== ENVELOPE_FLAGS_NONE) invalidHeader("unknown header flags are not allowed");
@@ -173,6 +186,7 @@ export function decodeEnvelopeHeader(bytes: Uint8Array): DecodedEnvelopeHeader {
 			ENVELOPE_IDENTITY_OFFSET,
 			ENVELOPE_IDENTITY_OFFSET + ENVELOPE_IDENTITY_BYTES,
 		),
+		compressionId,
 	};
 }
 

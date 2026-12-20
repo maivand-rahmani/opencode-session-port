@@ -46,6 +46,8 @@ export interface TestOnlyPolicyOptions {
 	readonly maxCompressedBytes?: number;
 	readonly maxDecompressedBytes?: number;
 	readonly maxExpansionRatio?: number;
+	/** Codec `seal` writes; gzip at level 1 when omitted. */
+	readonly codec?: "gzip" | "brotli";
 }
 
 /** Builds a clearly test-only policy definition (library-minimum KDF costs). */
@@ -59,7 +61,7 @@ export async function testOnlyPolicy(options: TestOnlyPolicyOptions = {}): Promi
 			opsLimit: sodium.crypto_pwhash_OPSLIMIT_MIN,
 			memLimit: sodium.crypto_pwhash_MEMLIMIT_MIN,
 		},
-		compression: { level: 1 },
+		compression: options.codec === "brotli" ? { codec: "brotli", level: 5 } : { level: 1 },
 		framing: { chunkBytes: options.chunkBytes ?? 64 },
 		limits: {
 			maxPasswordBytes: options.maxPasswordBytes ?? 256,

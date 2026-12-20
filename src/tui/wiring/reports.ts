@@ -343,6 +343,7 @@ const CRYPTO_FAILURE_REASONS: Readonly<Record<CryptoErrorCode, string>> = {
 	"decompressed-limit-exceeded": "the session data exceeds the configured size limit",
 	"expansion-limit-exceeded": "the checkpoint data exceeds the configured compression ratio limit",
 	"gzip-error": "the checkpoint data could not be compressed or decompressed",
+	"brotli-error": "the compressed data is not a complete Brotli stream",
 };
 
 /**

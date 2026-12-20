@@ -77,6 +77,8 @@ import {
 	buildFrameAad,
 	decodeEnvelopeHeader,
 	decodeFrameLength,
+	ENVELOPE_COMPRESSION_BROTLI,
+	ENVELOPE_COMPRESSION_GZIP,
 	ENVELOPE_FRAME_OVERHEAD_BYTES,
 	ENVELOPE_HEADER_BYTES,
 	ENVELOPE_SECRETSTREAM_HEADER_BYTES,
@@ -87,6 +89,7 @@ import {
 } from "./envelope.ts";
 import { CryptoContainerError } from "./errors.ts";
 import { collectGunzipBounded, compressStream } from "./gzip-stream.ts";
+import { collectBrotliBounded, compressBrotliStream, DEFAULT_BROTLI_QUALITY } from "./brotli-stream.ts";
 import {
 	type PasswordKeyDerivation,
 	requireSupportedSodiumRuntime,
@@ -189,6 +192,7 @@ async function seal(
 			profileCode: definition.profileCode,
 			salt,
 			artifactIdentity,
+			compressionId: definition.compression.codec === "brotli" ? ENVELOPE_COMPRESSION_BROTLI : ENVELOPE_COMPRESSION_GZIP,
 		});
 		return sealArtifactStream(definition, initiated.state, envelopeHeader, initiated.header, plaintext);
 	} finally {
@@ -328,7 +332,11 @@ async function* sealArtifactStream(
 	let compressedBytes = 0;
 	try {
 		try {
-			for await (const gzipChunk of compressStream(countedPlaintext, definition.compression.level)) {
+			const compressed =
+				definition.compression.codec === "brotli"
+					? compressBrotliStream(countedPlaintext, definition.compression.level ?? DEFAULT_BROTLI_QUALITY)
+					: compressStream(countedPlaintext, definition.compression.level);
+			for await (const gzipChunk of compressed) {
 				try {
 					// Count compressed output before buffering it: the compressed
 					// cap is enforced incrementally and no over-limit chunk is
@@ -658,11 +666,20 @@ async function openAndStage(
 	// Both caps are required policy fields: the distinct compressed-input cap
 	// is enforced while streaming the decrypted gzip bytes, and the
 	// decompressed cap during decode. Neither is derived from maxArtifactBytes.
-	const { bytes: payload, compressedBytes } = await collectGunzipBounded(
-		decryptedChunks,
-		definition.limits.maxCompressedBytes,
-		definition.limits.maxDecompressedBytes,
-	);
+	// The authenticated header names the codec; both are accepted on read so
+	// gzip (format v1) artifacts stay readable after the Brotli default.
+	const { bytes: payload, compressedBytes } =
+		header.compressionId === ENVELOPE_COMPRESSION_BROTLI
+			? await collectBrotliBounded(
+					decryptedChunks,
+					definition.limits.maxCompressedBytes,
+					definition.limits.maxDecompressedBytes,
+				)
+			: await collectGunzipBounded(
+					decryptedChunks,
+					definition.limits.maxCompressedBytes,
+					definition.limits.maxDecompressedBytes,
+				);
 
 	// The expansion ratio is decompressed payload bytes divided by the
 	// decrypted compressed gzip bytes — NOT by total envelope bytes (headers,
