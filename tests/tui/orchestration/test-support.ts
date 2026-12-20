@@ -18,6 +18,7 @@ import {
 	type CryptoPolicy,
 	type JsonObject,
 	type JsonValue,
+	type SealOptions,
 	type SessionRecord,
 } from "../../../src/core/contracts/index.ts";
 import type {
@@ -174,6 +175,8 @@ export interface FakeCryptoFactoryHandle {
 	readonly sealPasswords: Uint8Array[];
 	/** Recorded when the sealed source is iterated: whether the password was still non-zero. */
 	readonly sealIterations: Array<{ readonly passwordIntact: boolean; readonly plaintextText: string }>;
+	/** The options argument of each `seal` call (`undefined` when none was passed). */
+	readonly sealOptions: Array<SealOptions | undefined>;
 	readonly openAndStagePasswords: Uint8Array[];
 	/** Total ciphertext bytes the fake `openAndStage` consumed from the artifact source. */
 	readonly authenticatedArtifactBytes: number;
@@ -192,14 +195,16 @@ export function createFakeCryptoFactory(
 	const createPolicies: CryptoPolicy[] = [];
 	const sealPasswords: Uint8Array[] = [];
 	const sealIterations: Array<{ passwordIntact: boolean; plaintextText: string }> = [];
+	const sealOptions: Array<SealOptions | undefined> = [];
 	const openAndStagePasswords: Uint8Array[] = [];
 	let authenticatedArtifactBytes = 0;
 	const sealChunks = options.sealChunks ?? [Uint8Array.of(10, 20, 30), Uint8Array.of(40, 50)];
 
 	const crypto: CheckpointCrypto = {
-		async seal(plaintext, password) {
+		async seal(plaintext, password, options_) {
 			events.record("crypto:seal");
 			sealPasswords.push(password);
+			sealOptions.push(options_);
 			if (options.seal !== undefined) return options.seal(plaintext, password);
 			return (async function* fakeSeal() {
 				events.record("crypto:seal-iterate");
@@ -238,6 +243,7 @@ export function createFakeCryptoFactory(
 		createPolicies,
 		sealPasswords,
 		sealIterations,
+		sealOptions,
 		openAndStagePasswords,
 		get authenticatedArtifactBytes(): number {
 			return authenticatedArtifactBytes;

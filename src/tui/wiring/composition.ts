@@ -120,6 +120,7 @@ import {
 	reportRestoreAuthenticationFailed,
 	reportRestoreCanceled,
 	reportRestoreCapabilityUnavailable,
+	reportCompactRestore,
 	reportLocalRestoreEmpty,
 	reportRestoreExecution,
 	reportRestoreExecutionFallback,
@@ -313,7 +314,7 @@ async function runCheckpointCommand(
 	dependencies: SessionPortHandlerDependencies,
 	rawInput: string | undefined,
 ): Promise<void> {
-	const { explicitOutputPath, selfContained } = parseCheckpointArguments(rawInput);
+	const { explicitOutputPath, selfContained, compact } = parseCheckpointArguments(rawInput);
 	try {
 		const activeDirectory = dependencies.getActiveDirectory();
 		if (typeof activeDirectory !== "string" || activeDirectory.trim().length === 0) {
@@ -371,6 +372,7 @@ async function runCheckpointCommand(
 			writeEncryptedArtifact: dependencies.writeEncryptedArtifact,
 			requestPassword: (purpose) => dependencies.requestPassword(purpose, EXPERIMENTAL_MAX_PASSWORD_BYTES),
 			...(explicitOutputPath !== undefined ? { explicitOutputPath } : {}),
+			...(compact ? { compact: true } : {}),
 			// Format v2: the default `/checkpoint` writes a delta checkpoint over
 			// the project's store. An explicit path (an export for elsewhere) or
 			// `--self-contained` writes one full artifact that needs no store.
@@ -670,6 +672,7 @@ async function runLocalRestoreCommand(
 				if (outcome.reportDisplayFailed) {
 					dependencies.notify(reportRestoreReplacementFallback(outcome.report));
 				}
+				if (outcome.compact) dependencies.notify(reportCompactRestore());
 		}
 	} catch (error) {
 		dependencies.notify(reportRestoreFailure(error, false));
@@ -731,26 +734,36 @@ function isVerifiedSessionMissing(error: unknown): boolean {
  */
 /** Flag that asks `/checkpoint` for one self-contained artifact instead of a delta checkpoint. */
 export const SELF_CONTAINED_FLAG = "--self-contained";
+/** Opt-in lossy checkpoint (owner-approved 2026-12-20): reasoning items are left out. */
+export const COMPACT_FLAG = "--compact";
 
 /**
- * `/checkpoint` arguments: an optional leading `--self-contained` flag, then
- * an optional output path (trimmed, used verbatim). Any explicit path also
- * means self-contained: an exported checkpoint must open without this
- * project's store.
+ * `/checkpoint` arguments: optional leading flags (`--self-contained`,
+ * `--compact`, in any order, each at most once), then an optional output
+ * path (trimmed, used verbatim). Any explicit path also means
+ * self-contained: an exported checkpoint must open without this project's
+ * store. A path that itself starts with `--` can follow a `--` separator.
  */
 export function parseCheckpointArguments(rawInput: string | undefined): {
 	readonly explicitOutputPath: string | undefined;
 	readonly selfContained: boolean;
+	readonly compact: boolean;
 } {
-	const trimmed = rawInput?.trim() ?? "";
-	let rest = trimmed;
-	let flag = false;
-	if (trimmed === SELF_CONTAINED_FLAG || trimmed.startsWith(`${SELF_CONTAINED_FLAG} `)) {
-		flag = true;
-		rest = trimmed.slice(SELF_CONTAINED_FLAG.length).trim();
+	let rest = rawInput?.trim() ?? "";
+	let selfContainedFlag = false;
+	let compact = false;
+	for (;;) {
+		const flag = [SELF_CONTAINED_FLAG, COMPACT_FLAG, "--"].find(
+			(candidate) => rest === candidate || rest.startsWith(`${candidate} `),
+		);
+		if (flag === undefined) break;
+		rest = rest.slice(flag.length).trim();
+		if (flag === "--") break;
+		if (flag === SELF_CONTAINED_FLAG) selfContainedFlag = true;
+		else compact = true;
 	}
 	const explicitOutputPath = parseCheckpointOutputArgument(rest);
-	return { explicitOutputPath, selfContained: flag || explicitOutputPath !== undefined };
+	return { explicitOutputPath, selfContained: selfContainedFlag || explicitOutputPath !== undefined, compact };
 }
 
 export function parseCheckpointOutputArgument(rawInput: string | undefined): string | undefined {

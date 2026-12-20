@@ -112,7 +112,8 @@ export function reportCheckpointOutcome(
 		case "written": {
 			const message =
 				`Wrote ${outcome.artifactPath} (${outcome.encryptedBytes} bytes, ${outcome.sessionCount} sessions).` +
-				formatSentence(outcome);
+				formatSentence(outcome) +
+				compactSentence(outcome);
 			return {
 				title: "Checkpoint created",
 				message: retention === undefined ? message : message + retentionSentence(retention),
@@ -120,6 +121,16 @@ export function reportCheckpointOutcome(
 			};
 		}
 	}
+}
+
+/** Compact checkpoint sentence: says plainly what a restore will not bring back. */
+function compactSentence(outcome: Extract<CheckpointOutcome, { status: "written" }>): string {
+	if (outcome.compact === undefined) return "";
+	const { reasoningItemsDropped, messagesChanged } = outcome.compact;
+	return (
+		` Compact: ${reasoningItemsDropped} reasoning item${reasoningItemsDropped === 1 ? "" : "s"} from ${messagesChanged} ` +
+		`message${messagesChanged === 1 ? " was" : "s were"} left out, so restoring this checkpoint brings sessions back without the model's reasoning text.`
+	);
 }
 
 /** Format v2 sentence: delta store accounting, or a note that the artifact needs no store. */
@@ -641,6 +652,16 @@ function restoreFailure(message: string): SessionPortNotification {
 }
 
 /** An authenticated local checkpoint with no restorable sessions. */
+/** After restoring a checkpoint written with `/checkpoint --compact`. */
+export function reportCompactRestore(): SessionPortNotification {
+	return {
+		title: "Compact checkpoint restored",
+		message:
+			"This checkpoint was written with /checkpoint --compact, so the restored sessions do not include the model's reasoning text. Everything else was restored.",
+		variant: "info",
+	};
+}
+
 export function reportLocalRestoreEmpty(): SessionPortNotification {
 	return {
 		title: "Nothing to restore",

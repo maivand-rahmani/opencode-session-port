@@ -160,6 +160,34 @@ describe("runCheckpointFlow", () => {
 		expect(Array.from(harness.password!)).toEqual([0, 0, 0, 0]);
 	});
 
+	test("compact leaves out reasoning items, seals with the compact flag, and reports what was dropped", async () => {
+		const withReasoning = {
+			...assistantMessage("msg_2"),
+			content: [
+				{ type: "reasoning", text: "private chain of thought" },
+				{ type: "text", text: "visible answer" },
+			],
+		};
+		const harness = createCheckpointHarness({ sessions: [sessionRecord("ses_a", [userMessage("msg_1"), withReasoning])] });
+
+		const outcome = await runCheckpointFlow(harness.port, { ...harness.input, compact: true });
+
+		expect(outcome).toMatchObject({ status: "written", compact: { reasoningItemsDropped: 1, messagesChanged: 1 } });
+		expect(harness.crypto.sealOptions).toEqual([{ compact: true }]);
+		const sealed = harness.crypto.sealIterations[0]!.plaintextText;
+		expect(sealed).not.toContain("private chain of thought");
+		expect(sealed).toContain("visible answer");
+	});
+
+	test("without compact, seal gets no options and reasoning stays", async () => {
+		const withReasoning = { ...assistantMessage("msg_2"), content: [{ type: "reasoning", text: "kept reasoning" }] };
+		const harness = createCheckpointHarness({ sessions: [sessionRecord("ses_a", [userMessage("msg_1"), withReasoning])] });
+		const outcome = await runCheckpointFlow(harness.port, harness.input);
+		expect(outcome).not.toHaveProperty("compact");
+		expect(harness.crypto.sealOptions).toEqual([undefined]);
+		expect(harness.crypto.sealIterations[0]!.plaintextText).toContain("kept reasoning");
+	});
+
 	test("zero sessions short-circuits before prompt, path, crypto, and write (P-04)", async () => {
 		const harness = createCheckpointHarness({ sessions: [] });
 

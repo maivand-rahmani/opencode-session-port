@@ -124,6 +124,8 @@ export type LocalRestoreOutcome =
 			readonly preview: RestoreReplacementPreview;
 			readonly report: RestoreReplacementReport;
 			readonly reportDisplayFailed: boolean;
+			/** The authenticated header marks a compact checkpoint (reasoning left out when it was written). */
+			readonly compact: boolean;
 	  };
 
 /* ------------------------------------------------------------------------- */
@@ -135,7 +137,9 @@ export async function runLocalRestore(input: LocalRestoreInput): Promise<LocalRe
 	validateInput(input);
 
 	let password: Uint8Array | undefined;
-	let authenticated: { readonly bytes: Uint8Array; readonly artifactIdentity: Uint8Array } | undefined;
+	let authenticated:
+		| { readonly bytes: Uint8Array; readonly artifactIdentity: Uint8Array; readonly compact?: boolean }
+		| undefined;
 	const maxAttempts = input.maxPasswordAttempts ?? RESTORE_PASSWORD_ATTEMPT_LIMIT;
 	for (let attempt = 1; attempt <= maxAttempts; attempt += 1) {
 		const candidate = await input.requestPassword("restore");
@@ -159,6 +163,7 @@ export async function runLocalRestore(input: LocalRestoreInput): Promise<LocalRe
 		return { status: "authentication-failed" };
 	}
 
+	const compact = authenticated.compact === true;
 	try {
 		const payload = parseStrictPayload(authenticated.bytes);
 		// Capture the destination once, after full authentication/parse.
@@ -377,9 +382,9 @@ export async function runLocalRestore(input: LocalRestoreInput): Promise<LocalRe
 
 		try {
 			await input.ui.report(result.report);
-			return { status: "completed", preview: result.preview, report: result.report, reportDisplayFailed: false };
+			return { status: "completed", preview: result.preview, report: result.report, reportDisplayFailed: false, compact };
 		} catch {
-			return { status: "completed", preview: result.preview, report: result.report, reportDisplayFailed: true };
+			return { status: "completed", preview: result.preview, report: result.report, reportDisplayFailed: true, compact };
 		}
 	} finally {
 		// Best-effort only (A-07): clear both the flow-owned password and the

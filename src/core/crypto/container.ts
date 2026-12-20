@@ -196,6 +196,7 @@ async function seal(
 			artifactIdentity,
 			compressionId: definition.compression.codec === "brotli" ? ENVELOPE_COMPRESSION_BROTLI : ENVELOPE_COMPRESSION_GZIP,
 			deltaManifest: options?.deltaManifest === true,
+			compact: options?.compact === true,
 		});
 		return sealArtifactStream(definition, initiated.state, envelopeHeader, initiated.header, plaintext);
 	} finally {
@@ -706,5 +707,6 @@ async function openAndStage(
 		bytes: payload,
 		artifactIdentity: header.artifactIdentity,
 		...(header.deltaManifest ? { deltaManifest: true } : {}),
+		...(header.compact ? { compact: true } : {}),
 	};
 }

@@ -101,7 +101,7 @@ export const PACKAGE_FILES_ALLOWLIST = ["tui.ts", "src/**", "dist/**", "tsconfig
  * 2026-12-20; both listings are pinned to this same value by the whitelist
  * tests.
  */
-export const EXPECTED_PACKED_FILE_COUNT = 98;
+export const EXPECTED_PACKED_FILE_COUNT = 99;
 export const EXPECTED_EXPORTS = { "./tui": "./dist/tui.js" } as const;
 /** Compiled bundle produced by `build:tui` (prepack) and shipped via `exports["./tui"]`. */
 export const BUILT_ENTRY_PATH = "dist/tui.js";
@@ -164,6 +164,7 @@ export const REQUIRED_PACKED_PATHS = [
 	"src/tui/adapters/session-reference-inventory.ts",
 	"src/core/crypto/brotli-stream.ts",
 	"src/core/store/delta.ts",
+	"src/core/sessions/compact.ts",
 	"src/tui/artifacts/chunk-store.ts",
 	"src/tui/orchestration/delta-checkpoint.ts",
 	"src/tui/wiring/store-cleanup.ts",

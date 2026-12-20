@@ -8,7 +8,7 @@ SessionPort saves a project's session state to a password-protected artifact and
 
 ## What it preserves
 
-- One encrypted artifact per checkpoint, created from the selected project's current OpenCode session state.
+- One encrypted checkpoint per run, created from the selected project's current OpenCode session state. By default (format v2, 2026-12-20) a checkpoint is a small encrypted manifest plus encrypted chunks in `PROJECT/.sessionport/store/`; chunks already in the store are reused, so later checkpoints write only what changed. `--self-contained`, or any explicit output path, writes one full file that opens without the store. Measurements: [storage matrix](docs/evidence/storage-matrix-20261220.md).
 - Checkpoints keep root sessions and a user-selected subset of subagent sessions: all sessions, only subagents created after the project's most recent compaction (default), the last N root sessions plus all of their subagents, or a chosen number of recent subagents. The chooser reads root-session dates (metadata only) and marks the option it recommends. `Last N root sessions` with `N = 1` keeps **one root session plus every subagent that descends from it** — a 15-session restore is normally 1 root + 14 subagents, not 15 roots. Older sessions are excluded from the artifact and are **not** deleted from the host; the report states the kept/excluded counts. This is the checkpoint weight policy recorded in [the retention evidence](docs/evidence/checkpoint-retention-20261113.md) and [the root-session evidence](docs/evidence/root-session-retention-20261113.md).
 - Restore into the same Windows, macOS, or Linux host and project, after an explicit preview and confirmation. You choose whether to keep existing sessions (safe copies; nothing is deleted) or replace only sessions the safety checks prove unchanged. Parent/child links are preserved, so restored subagents stay nested under their root instead of appearing as top-level sessions.
 - Recovery artifacts for current state, created and decrypt-verified before any old target is deleted.
@@ -18,7 +18,7 @@ A checkpoint is local backup material; SessionPort does not provide a hosted clo
 ## Scope
 
 - **Windows, macOS, and Linux** are supported targets; the plugin registers on all three. Recorded automated evidence is Windows-first (OpenCode **2.1.1** native and **2.1.3** isolated); macOS/Linux behavior is owner-verified in local use, not yet recorded as a CI platform matrix. A separate bounded restore-function run used stock **2.1.3** Linux over its public HTTP bridge. See [recorded 0.1.7 evidence](docs/evidence/local-release-017-20261025.md).
-- Artifacts use the existing experimental crypto/artifact profile (historically named `sessionport-experimental-win-v1`; the name is historical, not a platform restriction). The format and crypto parameters are unchanged; post-0.1.7 changes raise only the experimental size caps so long-session projects fit, as recorded in [the long-session evidence](docs/evidence/long-session-checkpoint-20261112.md).
+- Artifacts use the existing experimental crypto/artifact profile (historically named `sessionport-experimental-win-v1`; the name is historical, not a platform restriction). The KDF and cipher are unchanged. Format v2 (owner-approved 2026-12-20) adds Brotli compression, the delta store, and authenticated header flags for delta and compact checkpoints; older gzip checkpoints still open. Size caps were raised for long-session projects ([2026-11-12](docs/evidence/long-session-checkpoint-20261112.md)) and again on 2026-12-20 to a 1 GiB payload and 100,000 messages; a project over a cap is stopped before the password prompt with the measured size.
 - The plugin makes no direct OpenCode-database writes, no LLM calls, and never replays historical tools. It never runs Git commands.
 - No cloud deployment, runtime acceptance, production, or high-assurance claim is made.
 
@@ -70,12 +70,14 @@ Implementation and limits: [optional sidebar evidence](docs/evidence/optional-si
 ## Commands
 
 ```text
-/checkpoint [output path]
+/checkpoint [--self-contained] [--compact] [output path]
 /restore [artifact path]
 /sessionport
 ```
 
-- `/checkpoint` writes one encrypted artifact for the selected project. Without a path, the default is a UTC-timestamped `.sessionport` file under **`PROJECT/.sessionport/`**.
+- `/checkpoint` writes one encrypted checkpoint for the selected project. Without a path, the default is a UTC-timestamped `.sessionport` file under **`PROJECT/.sessionport/`**, backed by the project's chunk store.
+  - `--self-contained` writes one full file that needs no store (use it for a copy to move elsewhere; an explicit path implies it).
+  - `--compact` is opt-in and lossy: it leaves out the model's reasoning text from every message. Everything else is kept. Restoring a compact checkpoint says so. On the synthetic 252-session fixture it cut a full Brotli-9 file from 69.4 to 38.2 MiB.
 - `/restore` restores from an explicit artifact path. With no argument, it uses the latest checkpoint in the project's `.sessionport/` directory.
 - `/sessionport` opens the native SessionPort settings modal (optional sidebar quick actions).
 - Flow: choose the project, enter the artifact password, review the preview, then confirm explicitly. Nothing is replaced or deleted before that confirmation.

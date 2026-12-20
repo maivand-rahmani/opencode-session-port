@@ -196,7 +196,11 @@ export function createDeltaAwareCryptoFactory(
 						throw new DeltaStoreError("invalid-manifest", "the checkpoint store location for this delta checkpoint is unknown");
 					}
 					const bytes = await resolveDeltaManifest(opened.bytes, artifactPath, password, settings);
-					return { bytes, artifactIdentity: opened.artifactIdentity };
+					return {
+						bytes,
+						artifactIdentity: opened.artifactIdentity,
+						...(opened.compact === true ? { compact: true } : {}),
+					};
 				},
 			};
 		},

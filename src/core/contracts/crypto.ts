@@ -57,12 +57,20 @@ export interface AuthenticatedPayload {
 	 * every format v1 artifact.
 	 */
 	readonly deltaManifest?: boolean;
+
+	/**
+	 * Format v2: true when the authenticated header marks the checkpoint as
+	 * compact (written by `/checkpoint --compact`, reasoning items left out).
+	 */
+	readonly compact?: boolean;
 }
 
 /** Options for `seal`. */
 export interface SealOptions {
 	/** Format v2: mark the artifact as a delta manifest (authenticated header flag). */
 	readonly deltaManifest?: boolean;
+	/** Format v2: mark the artifact as compact (authenticated header flag). */
+	readonly compact?: boolean;
 }
 
 /** Crypto service contract. `create` requires an explicit, allow-listed policy; no default profile is implied. */
