@@ -212,6 +212,25 @@ The preflight's extra serialization pass raised this run's peak RSS from 2.2
 to 2.8 GiB (garbage from one more pass before collection). Removing the
 in-memory payload altogether (two-pass collection) is the open memory fix.
 
+### Raised limits (owner-directed, 2026-12-20, Bun 1.3.10)
+
+The owner chose to raise the experimental limits to a 1 GiB payload (artifact
+cap 1088 MiB) and 100,000 total messages; `maxSessions` stays 1,000. The same
+1,000-session product run with the preflight now writes a checkpoint:
+
+| Run | Result | Payload | Messages | Artifact (Brotli-9) | Peak RSS | Total time |
+| --- | --- | --- | --- | --- | --- | --- |
+| New limits | written | 984.6 MiB (96% of the cap) | 75,642 | 281.2 MiB | 5.0 GiB | 331 s |
+| New limits, collector hint in the measuring pass | written | 984.6 MiB | 75,642 | 281.9 MiB | **3.9 GiB** | 352 s |
+
+The preflight's measuring pass alone raised peak RSS from 3.1 to 5.0 GiB,
+because the garbage collector did not keep up with the dropped chunks. It now
+asks Bun for a full collection every 128 MiB measured (feature-detected; no
+effect off Bun), which cost about 13 s and brought the peak to 3.9 GiB. This
+synthetic project sits at 96% of the new payload cap, so a real project of
+the same shape near 1,000 sessions will still meet the clear preflight stop.
+Raw: `scale-1000-all-product-1gib-preflight{,-gc}.json`.
+
 ## 8. What this measurement does not show
 
 - Anything about the owner's real database, real activity rate, or real tool

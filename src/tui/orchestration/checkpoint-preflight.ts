@@ -6,8 +6,8 @@
  * caps while sealing, i.e. after the user has typed a password and waited
  * through the KDF and compression. The scale reproduction
  * (`docs/evidence/storage-matrix-20261220.md`) showed a ~500-session project
- * sits just under the 512 MiB decompressed cap; one more week of history moves
- * that failure to after the password with no warning. The serialized payload
+ * sat just under the then 512 MiB decompressed cap; one more week of history
+ * moved that failure to after the password with no warning. The serialized payload
  * size is exact and cheap to know before sealing (the streaming serializer is
  * run once and only its byte count is kept), so the cap can be checked first.
  *
@@ -89,9 +89,31 @@ export function worstCaseArtifactBytes(payloadBytes: number, frameBytes: number)
 
 /** Streams the serializer once and counts its bytes; no chunk is retained. */
 export async function measureSerializedPayloadBytes(payload: CheckpointPayload): Promise<number> {
+	const collectGarbage = runtimeGarbageCollector();
 	let bytes = 0;
-	for await (const chunk of serializeCheckpointPayloadChunks(payload)) bytes += chunk.byteLength;
+	let sinceCollection = 0;
+	for await (const chunk of serializeCheckpointPayloadChunks(payload)) {
+		bytes += chunk.byteLength;
+		sinceCollection += chunk.byteLength;
+		// The measured chunks are dropped at once, but the collector does not
+		// keep up on its own: without this, a 1 GiB payload raised peak RSS
+		// by about 2 GiB during the measuring pass alone.
+		if (collectGarbage !== undefined && sinceCollection >= MEASURE_COLLECT_EVERY_BYTES) {
+			collectGarbage();
+			sinceCollection = 0;
+		}
+	}
+	collectGarbage?.();
 	return bytes;
+}
+
+const MEASURE_COLLECT_EVERY_BYTES = 128 * 1024 * 1024;
+
+/** Bun's synchronous full collection when the host runs on Bun; otherwise none. */
+function runtimeGarbageCollector(): (() => void) | undefined {
+	const bun = (globalThis as { Bun?: { gc?: (force: boolean) => void } }).Bun;
+	const gc = bun?.gc;
+	return typeof gc === "function" ? () => gc.call(bun, true) : undefined;
 }
 
 const MIB = 1024 * 1024;
