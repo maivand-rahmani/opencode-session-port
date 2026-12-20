@@ -25,7 +25,7 @@
  * ACL check.
  */
 import { randomUUID } from "node:crypto";
-import { existsSync, lstatSync } from "node:fs";
+import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { chmod, lstat, mkdir, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve, sep } from "node:path";
@@ -359,6 +359,14 @@ function selectSyntheticBase(): string {
 		}
 	}
 	candidates.push(tmpdir());
+	// macOS puts tmpdir() under /var/folders, and /var is a symlink to
+	// /private/var, so the production symlink-ancestor check rejects it. The
+	// resolved real path is the same directory with no symlink in its chain.
+	try {
+		candidates.push(realpathSync.native(tmpdir()));
+	} catch {
+		// An unresolvable tmpdir leaves only the candidates above.
+	}
 	for (const candidate of candidates) {
 		try {
 			if (!isAbsoluteLocalPath(candidate)) continue;

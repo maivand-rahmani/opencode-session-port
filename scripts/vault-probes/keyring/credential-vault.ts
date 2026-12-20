@@ -287,6 +287,13 @@ export interface ProbeDependencies {
 	readonly runner?: ChildRunner;
 	readonly credentialFactory?: () => TokenCredential;
 	readonly directories?: DirectoryManager;
+	/**
+	 * The parent's platform gate. Defaults to the running process. Tests that
+	 * replace `runner` and `directories` with fakes inject Windows x64 here so
+	 * the guard logic runs on every OS; the child roles keep their own gate on
+	 * the real `process.platform`, so no real vault is touched off Windows.
+	 */
+	readonly platform?: { readonly platform: string; readonly arch: string };
 }
 
 export interface ProbeResult {
@@ -1939,7 +1946,8 @@ export async function runSyntheticCredentialProbe(
 		arch: process.arch,
 		bun: typeof process.versions.bun === "string" ? process.versions.bun : "unknown",
 	};
-	const windowsX64 = process.platform === "win32" && process.arch === "x64";
+	const gate = deps.platform ?? { platform: process.platform, arch: process.arch };
+	const windowsX64 = gate.platform === "win32" && gate.arch === "x64";
 	const credential = { ...readTokenCredential(
 		(deps.credentialFactory ?? createSyntheticCredential)(),
 		"invalid-input",
@@ -2140,8 +2148,8 @@ export async function runSyntheticCredentialProbe(
 		exitCode,
 		runtime,
 		platformGate: {
-			actualPlatform: process.platform,
-			actualArch: process.arch,
+			actualPlatform: gate.platform,
+			actualArch: gate.arch,
 			windowsX64,
 		},
 		pin: pinReport,

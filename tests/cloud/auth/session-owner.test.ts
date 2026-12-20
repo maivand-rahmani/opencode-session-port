@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import {
@@ -9,7 +9,6 @@ import {
 	readdir,
 	rename,
 	symlink,
-	unlink,
 	writeFile,
 } from "node:fs/promises";
 import { join } from "node:path";
@@ -37,6 +36,11 @@ import {
 	windowsAclFingerprint,
 	windowsAclOwnerSid,
 } from "../../helpers/private-state-directory.ts";
+
+// On Windows each of these tests spawns PowerShell several times to read and
+// set ACLs, which takes 2-5 s on the GitHub runner. The 5 s default left the
+// slowest test passing or timing out by milliseconds, so give them room.
+setDefaultTimeout(30_000);
 
 const CHILD_FIXTURE = join(import.meta.dir, "fixtures", "session-owner-child.ts");
 const TEST_ROOT_PARENT = SYNTHETIC_TEMP_ROOT;
@@ -433,8 +437,12 @@ describe("session owner lock primitive", () => {
 		const nonceFile = await findNonceFile(lockDirectory);
 		const nonceText = await readFile(nonceFile, "utf8");
 
-		await unlink(nonceFile);
-		await writeFile(nonceFile, nonceText, { mode: 0o600 });
+		// Write the replacement before the original goes away, then rename it
+		// over the nonce: an unlink followed by a create can reuse the same
+		// inode on Linux, which would leave the identity unchanged.
+		const replacement = `${nonceFile}.replacement`;
+		await writeFile(replacement, nonceText, { mode: 0o600 });
+		await rename(replacement, nonceFile);
 
 		await expectOwnerError(owner.release(), "ownership-lost");
 		expect(await readFile(nonceFile, "utf8")).toBe(nonceText);

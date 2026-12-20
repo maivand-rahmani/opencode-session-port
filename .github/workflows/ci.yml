@@ -135,15 +135,11 @@ jobs:
   # macOS and Linux runners (added 2026-12-20). Same pinned toolchain and the
   # same focused sequence as the Windows job, in bash.
   #
-  # Non-blocking for now: on Linux with Bun 1.3.10 the suite has known
-  # failures that predate this job and sit in Windows-specific or paused
-  # areas (the credential-vault probe harness, the encrypted cloud-state
-  # store's missing-ciphertext test, and on the GitHub runner the paused
-  # cloud session-owner lock test); the keyring-external bundle check also
-  # failed once on Linux and then passed. macOS uses macos-latest because
-  # GitHub refused the macos-14 runner configuration for this repository.
-  # They are listed in docs/evidence/storage-matrix-20261220-validation.md.
-  # Make this job blocking once those are fixed or scoped to win32.
+  # Non-blocking for now. The pre-existing macOS/Linux test failures were
+  # fixed on 2026-12-20 (Windows-only fixture paths and platform gate in the
+  # vault-probe tests, a default-mode snapshot file, a symlinked macOS temp
+  # directory, and inode reuse in a lock test). Make this job blocking once it
+  # has been green on GitHub for a while.
   verify-unix:
     name: Verify (${{ matrix.os }})
     runs-on: ${{ matrix.os }}

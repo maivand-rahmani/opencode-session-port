@@ -48,3 +48,29 @@ repeat failure is recognized.
   GitHub.
 - zstd on the host runtime: not used by the product, measured only as a
   comparison point.
+
+## Follow-up: macOS and Linux test fixes (2026-12-20)
+
+The failures above were test-side, with these root causes:
+
+- **Vault-probe tests (9):** the fixture used Windows drive paths, which are
+  not absolute on POSIX, and the parent's platform gate read the real
+  `process.platform`. The fixture now uses a native absolute root, and the
+  gate is injectable (`ProbeDependencies.platform`); the tests inject Windows
+  x64 with fake children, and a new test checks that a non-Windows parent stops
+  at the gate before any child or directory.
+- **`missing ciphertext` (1):** the test wrote the snapshot with the default
+  file mode, and the store rejects a group- or world-readable snapshot on POSIX
+  before decryption. The test now writes it with mode 0600.
+- **macOS cloud tests (34):** `tmpdir()` is under `/var/folders`, and `/var`
+  is a symlink, so the store's symlink-ancestor check rejected every fixture
+  directory. The test helper now also offers the real path of `tmpdir()`.
+  Reproduced on Linux with `TMPDIR` pointing at a symlink: 34 fail before,
+  0 after.
+- **`release fails closed when the nonce file identity is replaced`:** the test
+  unlinked and re-created the file, and Linux can reuse the inode, so the
+  identity sometimes did not change. It now writes the replacement first and
+  renames it over the nonce.
+
+Result in this container (Bun 1.3.10): `bun test` 1530 pass, 0 fail, both
+normally and with `TMPDIR` on a symlinked directory.
