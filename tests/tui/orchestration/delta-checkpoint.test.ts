@@ -12,6 +12,7 @@ import type { ByteSource, CheckpointPayload, JsonObject, SessionRecord } from ".
 import { createCheckpointCryptoFactory } from "../../../src/core/crypto/index.ts";
 import { serializeCheckpointPayload } from "../../../src/core/sessions/index.ts";
 import {
+	DEFAULT_DELTA_CHUNK_TARGET_BYTES,
 	DeltaStoreError,
 	deriveStoreKeys,
 	planSessionChunks,
@@ -174,6 +175,41 @@ describe("delta checkpoints", () => {
 		const opened = await (await wrapper.create({ id: "gzip-old" })).openAndStage(readEncryptedArtifact(artifactPath), PASSWORD());
 		expect(Buffer.from(opened.bytes).equals(Buffer.from(serializeCheckpointPayload(payload)))).toBe(true);
 	});
+});
+
+describe("scale", () => {
+	test("1000 sessions: the delta checkpoint restores byte-exact, and one changed session rewrites only its own chunk", async () => {
+		const { checkpointDirectory } = await project();
+		const many = (grow: number): CheckpointPayload => ({
+			sessions: Array.from({ length: 1000 }, (_, index) =>
+				session(`ses_${String(index).padStart(4, "0")}`, index === 500 ? 6 + grow : 6),
+			),
+		});
+		const shipped = await settings(DEFAULT_DELTA_CHUNK_TARGET_BYTES);
+		const { instance } = await crypto();
+		const write = async (payload: CheckpointPayload, name: string) => {
+			const delta = await writeDeltaChunks(payload, PASSWORD(), checkpointDirectory, shipped);
+			const artifactPath = path.join(checkpointDirectory, name);
+			await writeEncryptedArtifact(artifactPath, await instance.seal(single(delta.manifest), PASSWORD(), { deltaManifest: true }));
+			return { artifactPath, stats: delta.stats };
+		};
+
+		const day0 = many(0);
+		const first = await write(day0, "checkpoint-1.sessionport");
+		expect(first.stats.chunksReferenced).toBe(1000);
+		expect(first.stats.chunksWritten).toBe(1000);
+
+		const day1 = many(1);
+		const second = await write(day1, "checkpoint-2.sessionport");
+		expect(second.stats.chunksReferenced).toBe(1000);
+		expect(second.stats.chunksWritten).toBe(1);
+
+		for (const [artifactPath, payload] of [[first.artifactPath, day0], [second.artifactPath, day1]] as const) {
+			const opened = await openThroughWrapper(artifactPath);
+			expect(Buffer.from(opened.bytes).equals(Buffer.from(serializeCheckpointPayload(payload)))).toBe(true);
+		}
+		expect((await listStoreFiles(storeDirectoryFor(checkpointDirectory))).chunks.length).toBe(1001);
+	}, 120_000);
 });
 
 describe("store GC", () => {
