@@ -8,9 +8,14 @@
  *   `location.get({ location: { directory } })`; restore calls `location.get`
  *   only for the user-selected candidate (never speculatively, never to
  *   enumerate candidates).
- * - Responses are validated fail-closed: the returned `directory`, the
- *   `project.directory`, and the `project.id` must be present, non-blank, and
- *   exactly equal to the requested values. Absent/malformed/mismatched
+ * - Responses are validated fail-closed: the returned `directory` must be
+ *   present, non-blank, and exactly equal to the requested directory, and
+ *   `project.id` must be a non-blank string. `project.directory` must be an
+ *   absolute path that is the requested directory or one of its ancestors,
+ *   compared both as requested and after resolving symlinks locally. The host
+ *   reports the project root there (for example the Git worktree root, after
+ *   symlink resolution), so a session opened in a subfolder of a repository,
+ *   or through a symlinked path, is still verified. Absent/malformed/mismatched
  *   responses reject before any artifact read, decrypt, write, or import.
  * - E42 observed that `location.get` can persist/upsert project state in the
  *   host store; that is a deliberate, bounded side effect of this one explicit
@@ -30,6 +35,8 @@
  * cross-version, compatibility, or support claim follows.
  */
 
+import { realpath } from "node:fs/promises";
+import path from "node:path";
 import type { Plugin } from "@opencode/plugin/tui";
 import { isObjectRecord, resolveUnaryMethod } from "./host-client.ts";
 
@@ -126,21 +133,33 @@ export interface SelectedProjectCandidate {
 	readonly targetDirectory: string;
 }
 
+/** Optional seams for tests; production uses the local filesystem. */
+export interface LocationResolverOptions {
+	/**
+	 * Resolves symlinks in a requested directory, the way the host does before
+	 * it reports `project.directory`. A rejection means "no resolved form" and
+	 * only the requested directory itself is compared.
+	 */
+	readonly resolveRealPath?: (directory: string) => Promise<string>;
+}
+
 /** Location-resolution surface. One `location.get` call per resolution; no caching. */
 export interface LocationResolver {
 	/**
 	 * Resolves the active project for an explicit directory via
 	 * `location.get({ location: { directory } })`. Requires the response
-	 * `directory` and `project.directory` to equal the requested directory and
-	 * `project.id` to be a non-blank string.
+	 * `directory` to equal the requested directory, `project.directory` to be
+	 * the requested directory or an ancestor of it, and `project.id` to be a
+	 * non-blank string.
 	 */
 	resolveActiveProject(directory: string): Promise<ResolvedProjectLocation>;
 
 	/**
 	 * Resolves one user-selected candidate via
 	 * `location.get({ location: { directory: candidate.targetDirectory } })`.
-	 * Requires the response `directory` and `project.directory` to equal the
-	 * candidate directory and `project.id` to equal the candidate project ID.
+	 * Requires the response `directory` to equal the candidate directory,
+	 * `project.directory` to be that directory or an ancestor of it, and
+	 * `project.id` to equal the candidate project ID.
 	 */
 	resolveSelectedProject(candidate: SelectedProjectCandidate): Promise<ResolvedProjectLocation>;
 }
@@ -154,7 +173,8 @@ export interface LocationResolver {
  * `LocationResolutionError` (`capability-unavailable`) when `location.get` is
  * absent or not callable, before any host call.
  */
-export function createLocationResolver(client: unknown): LocationResolver {
+export function createLocationResolver(client: unknown, options: LocationResolverOptions = {}): LocationResolver {
+	const resolveRealPath = options.resolveRealPath ?? realpath;
 	const locationGet = resolveUnaryMethod<LocationGetCallInput>(client, "location", "get");
 	if (locationGet === undefined) {
 		throw new LocationResolutionError(
@@ -166,7 +186,8 @@ export function createLocationResolver(client: unknown): LocationResolver {
 		async resolveActiveProject(directory: string): Promise<ResolvedProjectLocation> {
 			const requestedDirectory = requireExplicitDirectory(directory, "active project directory");
 			const response = await locationGet({ location: { directory: requestedDirectory } });
-			return validateResolution(response, requestedDirectory, undefined);
+			const requestedRealDirectory = await resolveOrUndefined(resolveRealPath, requestedDirectory);
+			return validateResolution(response, requestedDirectory, requestedRealDirectory, undefined);
 		},
 		async resolveSelectedProject(candidate: SelectedProjectCandidate): Promise<ResolvedProjectLocation> {
 			if (!isObjectRecord(candidate)) {
@@ -178,7 +199,8 @@ export function createLocationResolver(client: unknown): LocationResolver {
 			const requestedProjectID = requireNonBlankString(candidate.projectID, "candidate project ID");
 			const requestedDirectory = requireExplicitDirectory(candidate.targetDirectory, "candidate target directory");
 			const response = await locationGet({ location: { directory: requestedDirectory } });
-			return validateResolution(response, requestedDirectory, requestedProjectID);
+			const requestedRealDirectory = await resolveOrUndefined(resolveRealPath, requestedDirectory);
+			return validateResolution(response, requestedDirectory, requestedRealDirectory, requestedProjectID);
 		},
 	};
 }
@@ -197,6 +219,7 @@ export function createLocationResolver(client: unknown): LocationResolver {
 function validateResolution(
 	response: unknown,
 	requestedDirectory: string,
+	requestedRealDirectory: string | undefined,
 	expectedProjectID: string | undefined,
 ): ResolvedProjectLocation {
 	if (!isObjectRecord(response)) {
@@ -245,13 +268,53 @@ function validateResolution(
 			`location.get response project must carry a non-blank string directory; received ${describeValue(projectDirectory)}`,
 		);
 	}
-	if (projectDirectory !== requestedDirectory) {
+	if (!isAbsoluteOnAnyPlatform(projectDirectory)) {
+		throw new LocationResolutionError(
+			"invalid-response",
+			"location.get response project directory must be an absolute path",
+		);
+	}
+	const contained =
+		isSameOrAncestor(projectDirectory, requestedDirectory) ||
+		(requestedRealDirectory !== undefined && isSameOrAncestor(projectDirectory, requestedRealDirectory));
+	if (!contained) {
 		throw new LocationResolutionError(
 			"mismatch",
-			"location.get returned a project directory that does not exactly match the requested directory",
+			"location.get returned a project directory that neither matches nor contains the requested directory",
 		);
 	}
 	return { projectID, directory: requestedDirectory };
+}
+
+/** Resolves symlinks in a directory; any failure yields `undefined`. */
+async function resolveOrUndefined(
+	resolveRealPath: (directory: string) => Promise<string>,
+	directory: string,
+): Promise<string | undefined> {
+	try {
+		const resolved = await resolveRealPath(directory);
+		return typeof resolved === "string" && resolved.trim().length > 0 ? resolved : undefined;
+	} catch {
+		return undefined;
+	}
+}
+
+/** True for a POSIX absolute path or a Windows drive or UNC path. */
+function isAbsoluteOnAnyPlatform(value: string): boolean {
+	return path.posix.isAbsolute(value) || path.win32.isAbsolute(value);
+}
+
+/**
+ * True when `child` is `parent` itself or lies inside it. Uses the platform's
+ * own path rules, so Windows compares case-insensitively and accepts either
+ * separator. A sibling such as `/work/project-other` is never inside
+ * `/work/project`.
+ */
+function isSameOrAncestor(parent: string, child: string): boolean {
+	const relative = path.relative(parent, child);
+	if (relative === "") return true;
+	if (path.isAbsolute(relative)) return false;
+	return relative !== ".." && !relative.startsWith(`..${path.sep}`);
 }
 
 /** Requires an explicit non-blank directory; the value is returned verbatim. */
