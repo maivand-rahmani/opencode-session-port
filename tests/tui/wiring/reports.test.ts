@@ -50,11 +50,40 @@ describe("checkpoint reports", () => {
 		});
 		expect(written.variant).toBe("success");
 		expect(written.message).toContain("C:/work/.sessionport/checkpoint-a.sessionport");
-		expect(written.message).toContain("1234 bytes");
+		expect(written.message).toContain("1.2 KiB");
 		expect(written.message).toContain("4 sessions");
 
 		expect(reportCheckpointOutcome({ status: "no-sessions" }).variant).toBe("warning");
 		expect(reportCheckpointOutcome({ status: "canceled" }).variant).toBe("info");
+	});
+
+	test("a delta checkpoint says what it added to the store; a self-contained one says it stands alone", () => {
+		const delta = reportCheckpointOutcome({
+			status: "written",
+			artifactPath: "C:/work/.sessionport/checkpoint-e.sessionport",
+			sessionCount: 252,
+			encryptedBytes: 61_000,
+			format: "delta",
+			delta: { chunksReferenced: 1150, chunksWritten: 37, bytesWritten: 1_960_000, storeCreated: false },
+		});
+		expect(delta.message).toBe(
+			"Saved 252 sessions to C:/work/.sessionport/checkpoint-e.sessionport. " +
+				"This checkpoint added 1.9 MiB to .sessionport/store (37 new chunks, 1113 already stored). " +
+				"Restoring it needs that store; use /checkpoint --self-contained for one file you can move elsewhere.",
+		);
+		const single = reportCheckpointOutcome({
+			status: "written",
+			artifactPath: "C:/exports/project.sessionport",
+			sessionCount: 1,
+			encryptedBytes: 36_200_000,
+			format: "self-contained",
+			compact: { reasoningItemsDropped: 3, messagesChanged: 2 },
+		});
+		expect(single.message).toBe(
+			"Saved 1 session to C:/exports/project.sessionport (34.5 MiB). " +
+				"It opens on its own, without this project's checkpoint store. " +
+				"Compact: 3 reasoning items from 2 messages were left out, so restoring this checkpoint brings sessions back without the model's reasoning text.",
+		);
 	});
 
 	test("pins the written message byte-for-byte when no retention summary is supplied", () => {
@@ -66,7 +95,7 @@ describe("checkpoint reports", () => {
 		});
 		expect(written).toEqual({
 			title: "Checkpoint created",
-			message: "Wrote C:/work/.sessionport/checkpoint-a.sessionport (1234 bytes, 4 sessions).",
+			message: "Saved 4 sessions to C:/work/.sessionport/checkpoint-a.sessionport (1.2 KiB).",
 			variant: "success",
 		});
 	});
@@ -93,7 +122,7 @@ describe("checkpoint reports", () => {
 		expect(written).toEqual({
 			title: "Checkpoint created",
 			message:
-				"Wrote C:/work/.sessionport/checkpoint-b.sessionport (2048 bytes, 4 sessions). " +
+				"Saved 4 sessions to C:/work/.sessionport/checkpoint-b.sessionport (2.0 KiB). " +
 				"Experimental retention (latest subagent sessions): kept 4 of 9 project sessions " +
 				"(all root sessions plus the latest 2 subagent sessions); 5 older subagent sessions were excluded.",
 			variant: "success",
@@ -122,7 +151,7 @@ describe("checkpoint reports", () => {
 		expect(written).toEqual({
 			title: "Checkpoint created",
 			message:
-				"Wrote C:/work/.sessionport/checkpoint-d.sessionport (1024 bytes, 3 sessions). " +
+				"Saved 3 sessions to C:/work/.sessionport/checkpoint-d.sessionport (1.0 KiB). " +
 				"Experimental retention (subagents after compaction): kept 3 of 7 project sessions " +
 				"(all root sessions plus subagent sessions created after the most recent compaction); " +
 				"4 older subagent sessions were excluded.",
@@ -152,7 +181,7 @@ describe("checkpoint reports", () => {
 		expect(written).toEqual({
 			title: "Checkpoint created",
 			message:
-				"Wrote C:/work/.sessionport/checkpoint-roots.sessionport (4096 bytes, 6 sessions). " +
+				"Saved 6 sessions to C:/work/.sessionport/checkpoint-roots.sessionport (4.0 KiB). " +
 				"Experimental retention (last root sessions): kept 6 of 12 project sessions " +
 				"(the 2 most recently active root sessions plus all of their subagent sessions); " +
 				"6 older sessions were excluded.",
@@ -182,7 +211,7 @@ describe("checkpoint reports", () => {
 		expect(written).toEqual({
 			title: "Checkpoint created",
 			message:
-				"Wrote C:/work/.sessionport/checkpoint-c.sessionport (512 bytes, 3 sessions). " +
+				"Saved 3 sessions to C:/work/.sessionport/checkpoint-c.sessionport (512 bytes). " +
 				"Experimental retention (latest subagent sessions): all 3 project sessions were kept.",
 			variant: "success",
 		});

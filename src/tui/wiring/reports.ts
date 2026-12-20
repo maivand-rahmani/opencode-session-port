@@ -111,7 +111,8 @@ export function reportCheckpointOutcome(
 			};
 		case "written": {
 			const message =
-				`Wrote ${outcome.artifactPath} (${outcome.encryptedBytes} bytes, ${outcome.sessionCount} sessions).` +
+				`Saved ${countSessions(outcome.sessionCount)} to ${outcome.artifactPath}` +
+				(outcome.format === "delta" ? "." : ` (${formatSize(outcome.encryptedBytes)}).`) +
 				formatSentence(outcome) +
 				compactSentence(outcome);
 			return {
@@ -133,17 +134,35 @@ function compactSentence(outcome: Extract<CheckpointOutcome, { status: "written"
 	);
 }
 
-/** Format v2 sentence: delta store accounting, or a note that the artifact needs no store. */
+/** Format v2 sentence: what a delta checkpoint added to the store, or that a full file stands alone. */
 function formatSentence(outcome: Extract<CheckpointOutcome, { status: "written" }>): string {
 	if (outcome.format !== "delta" || outcome.delta === undefined) {
-		return outcome.format === "self-contained" ? " Self-contained: it opens without this project's checkpoint store." : "";
+		return outcome.format === "self-contained" ? " It opens on its own, without this project's checkpoint store." : "";
 	}
 	const { chunksWritten, chunksReferenced, bytesWritten } = outcome.delta;
 	const reused = chunksReferenced - chunksWritten;
+	const added = formatSize(bytesWritten + outcome.encryptedBytes);
 	return (
-		` Delta checkpoint: ${chunksWritten} new store chunk${chunksWritten === 1 ? "" : "s"} (${bytesWritten} bytes), ` +
-		`${reused} reused. Restoring it needs this project's .sessionport/store; use /checkpoint --self-contained for a copy to move elsewhere.`
+		` This checkpoint added ${added} to .sessionport/store (${chunksWritten} new chunk${chunksWritten === 1 ? "" : "s"}, ` +
+		`${reused} already stored). Restoring it needs that store; use /checkpoint --self-contained for one file you can move elsewhere.`
 	);
+}
+
+function countSessions(count: number): string {
+	return `${count} session${count === 1 ? "" : "s"}`;
+}
+
+/** Human-readable size: bytes under 1 KiB, then KiB, MiB or GiB with one decimal. */
+export function formatSize(bytes: number): string {
+	if (bytes < 1024) return `${bytes} byte${bytes === 1 ? "" : "s"}`;
+	const units = ["KiB", "MiB", "GiB"] as const;
+	let value = bytes / 1024;
+	let unit = 0;
+	while (value >= 1024 && unit < units.length - 1) {
+		value /= 1024;
+		unit += 1;
+	}
+	return `${value.toFixed(1)} ${units[unit]}`;
 }
 
 /**
