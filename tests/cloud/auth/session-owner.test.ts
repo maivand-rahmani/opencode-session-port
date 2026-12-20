@@ -1,4 +1,4 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync } from "node:fs";
 import {
@@ -36,6 +36,11 @@ import {
 	windowsAclFingerprint,
 	windowsAclOwnerSid,
 } from "../../helpers/private-state-directory.ts";
+
+// On Windows each of these tests spawns PowerShell several times to read and
+// set ACLs, which takes 2-5 s on the GitHub runner. The 5 s default left the
+// slowest test passing or timing out by milliseconds, so give them room.
+setDefaultTimeout(30_000);
 
 const CHILD_FIXTURE = join(import.meta.dir, "fixtures", "session-owner-child.ts");
 const TEST_ROOT_PARENT = SYNTHETIC_TEMP_ROOT;

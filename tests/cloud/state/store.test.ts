@@ -14,7 +14,7 @@
  * no directory fsync exists, and Windows rename power-loss behavior is
  * unverified. Test names/assertions avoid claiming it.
  */
-import { afterEach, describe, expect, test } from "bun:test";
+import { afterEach, describe, expect, test, setDefaultTimeout } from "bun:test";
 import { randomUUID } from "node:crypto";
 import { readFile, readdir, writeFile } from "node:fs/promises";
 import { join } from "node:path";
@@ -39,6 +39,11 @@ import {
 	SYNTHETIC_TEMP_ROOT,
 	trackRoot,
 } from "../../helpers/private-state-directory.ts";
+
+// On Windows each of these tests spawns PowerShell several times to read and
+// set ACLs, which takes 2-5 s on the GitHub runner. The 5 s default left the
+// slowest test passing or timing out by milliseconds, so give them room.
+setDefaultTimeout(30_000);
 
 const TEST_ROOT = SYNTHETIC_TEMP_ROOT;
 const SNAPSHOT_FILE = "state.enc";
