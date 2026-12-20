@@ -14,28 +14,33 @@
  *   `ByteSource` exactly as the crypto boundary produced it, and
  *   `readEncryptedArtifact` lazily streams the stored ciphertext back. This
  *   module has no crypto or password interface: it never encrypts, decrypts,
- *   authenticates, stages plaintext, selects profiles/parameters/caps, or
- *   creates temp files. Decryption/authentication stay in the crypto
+ *   authenticates, stages plaintext, or selects profiles/parameters/caps; its
+ *   only temporary file holds ciphertext. Decryption/authentication stay in the crypto
  *   boundary (`openAndStage`).
  *
  * Filesystem behavior:
- * - `writeEncryptedArtifact` creates the file with flag `"wx"` (exclusive
- *   create). An existing path fails with the original `EEXIST` error and is
- *   never truncated, overwritten, or auto-regenerated; the resolver's
- *   existence check is the early clear failure, and `"wx"` remains the
- *   authoritative race guard. Each write is awaited before the next source
- *   chunk is pulled (natural backpressure) and partial writes are looped to
- *   completion; the return value is the exact number of bytes written.
- * - On any error after the exclusive open — including a source iterator
- *   failure, a write failure, or a close failure — only the partial file this
- *   call created is removed, best-effort, and the original error propagates
- *   unchanged (cleanup failures never replace it). An `EEXIST` from the open
- *   itself performs no cleanup because this call did not create the file.
+ * - `writeEncryptedArtifact` never writes the final name directly. It creates
+ *   a same-directory temporary file `<final>.partial-<random>` with flag
+ *   `"wx"`, streams the sealed ciphertext into it (each write awaited before
+ *   the next chunk is pulled; partial writes looped to completion), fsyncs
+ *   and closes it, re-reads it and compares length and SHA-256 with what was
+ *   written, and only then publishes it under the final name with a hard link
+ *   (atomic create-if-absent: an existing final name fails with `EEXIST` and
+ *   is never replaced). Filesystems without hard links fall back to a
+ *   re-checked rename. The directory is fsynced best-effort. The return value
+ *   is the exact number of ciphertext bytes written.
+ * - A crash or error at any point before the publish leaves no file under the
+ *   final name. On an error the temporary file this call created is removed
+ *   best-effort and the original error propagates unchanged; a temporary file
+ *   left by a killed process holds only ciphertext and its name never ends
+ *   in `.sessionport`, so discovery and cleanup never treat it as a
+ *   checkpoint. Only sealed ciphertext ever reaches disk; no plaintext
+ *   temporary file exists (A-03).
  * - `resolveCheckpointOutputPath` ensures the default `.sessionport/`
  *   directory exists (recursive mkdir) so the default path works on a fresh
  *   project; explicit override paths are resolved and collision-checked only
- *   (their parent directories are not created). The writer writes at exactly
- *   the given path and never creates directories or temp files.
+ *   (their parent directories are not created). The writer publishes at
+ *   exactly the given path and never creates directories.
  * - Windows safety: the generated filename uses only `[A-Za-z0-9._-]` (no
  *   `:` from the UTC timestamp, no reserved device name), and drive-relative
  *   explicit paths (`C:foo`) fail closed instead of silently anchoring to the
@@ -49,8 +54,8 @@
  */
 
 /// <reference types="node" />
-import { randomBytes } from "node:crypto";
-import { lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
+import { createHash, randomBytes } from "node:crypto";
+import { link, lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises";
 import * as path from "node:path";
 import type { ByteSource } from "../../core/contracts/index.ts";
 
@@ -63,7 +68,9 @@ export type ArtifactFileErrorCode =
 	/** The caller supplied an unusable path, timestamp, or option value. */
 	| "invalid-request"
 	/** The resolved output path already exists; nothing is overwritten. */
-	| "path-exists";
+	| "path-exists"
+	/** The written ciphertext did not read back with the same length and SHA-256; nothing was published. */
+	| "verify-failed";
 
 /**
  * Fail-closed artifact path/input error. Filesystem and source errors from an
@@ -469,11 +476,22 @@ const READ_CHUNK_BYTES = 64 * 1024;
  */
 export async function writeEncryptedArtifact(targetPath: string, source: ByteSource): Promise<number> {
 	const pathString = requireNonEmptyString(targetPath, "path");
-	// Exclusive create: an existing path fails with the original EEXIST and is
-	// never truncated; this open is the authoritative overwrite guard.
-	const handle = await open(pathString, "wx");
+	// Early clear failure; the no-clobber publish below stays authoritative.
+	if (await pathExists(pathString)) {
+		throw Object.assign(new Error(`EEXIST: artifact already exists, refusing to overwrite: ${pathString}`), {
+			code: "EEXIST",
+		});
+	}
+	// Ciphertext is written to a same-directory temporary name first, so the
+	// final name only ever appears complete. The temporary name never ends in
+	// `.sessionport`, so discovery and cleanup scans never treat it as a
+	// checkpoint. Only sealed ciphertext is ever written (never plaintext).
+	const temporaryPath = `${pathString}${PARTIAL_SUFFIX}${randomBytes(6).toString("hex")}`;
+	const handle = await open(temporaryPath, "wx");
 	let closed = false;
+	let published = false;
 	try {
+		const digest = createHash("sha256");
 		let totalBytes = 0;
 		for await (const chunk of source) {
 			if (chunk.byteLength === 0) continue;
@@ -485,10 +503,16 @@ export async function writeEncryptedArtifact(targetPath: string, source: ByteSou
 				}
 				offset += bytesWritten;
 			}
+			digest.update(chunk);
 			totalBytes += offset;
 		}
+		await handle.sync();
 		await handle.close();
 		closed = true;
+		await verifyWrittenArtifact(temporaryPath, totalBytes, digest.digest());
+		await publishWithoutOverwrite(temporaryPath, pathString);
+		published = true;
+		await syncDirectoryBestEffort(path.dirname(pathString));
 		return totalBytes;
 	} catch (error) {
 		if (!closed) {
@@ -498,12 +522,92 @@ export async function writeEncryptedArtifact(targetPath: string, source: ByteSou
 				// Best-effort only; the original error below is authoritative.
 			}
 		}
-		try {
-			// Only the partial file this call created (exclusive open succeeded).
-			await unlink(pathString);
-		} catch {
-			// Best-effort only; cleanup failures must never replace the original error.
+		if (!published) {
+			try {
+				// Only the temporary file this call created (exclusive open succeeded).
+				await unlink(temporaryPath);
+			} catch {
+				// Best-effort only; cleanup failures must never replace the original error.
+			}
 		}
+		throw error;
+	}
+}
+
+/** Suffix of the same-directory temporary file used by `writeEncryptedArtifact`. */
+export const PARTIAL_SUFFIX = ".partial-";
+
+/**
+ * Re-reads the closed temporary file and compares its length and SHA-256 with
+ * what was handed to `write`. A mismatch (short write, storage corruption,
+ * a file swapped underneath) fails with `ArtifactFileError("verify-failed")`
+ * and nothing is published.
+ */
+async function verifyWrittenArtifact(temporaryPath: string, expectedBytes: number, expectedDigest: Buffer): Promise<void> {
+	const digest = createHash("sha256");
+	let readBytes = 0;
+	for await (const chunk of readEncryptedArtifact(temporaryPath)) {
+		digest.update(chunk);
+		readBytes += chunk.byteLength;
+	}
+	if (readBytes !== expectedBytes || !digest.digest().equals(expectedDigest)) {
+		throw new ArtifactFileError(
+			"verify-failed",
+			"The written checkpoint did not read back identically; nothing was published",
+		);
+	}
+}
+
+/**
+ * Publishes the verified temporary file at `finalPath` without ever
+ * replacing an existing file. A hard link is an atomic create-if-absent
+ * (`EEXIST` when the name is taken); the temporary name is then removed.
+ * Filesystems without hard links fall back to a re-checked rename, which can
+ * only race with a writer that appears in the same instant.
+ */
+async function publishWithoutOverwrite(temporaryPath: string, finalPath: string): Promise<void> {
+	try {
+		await link(temporaryPath, finalPath);
+	} catch (error) {
+		if (isErrnoCode(error, "EEXIST")) throw error;
+		if (!isErrnoCode(error, "EPERM") && !isErrnoCode(error, "ENOTSUP") && !isErrnoCode(error, "EXDEV") && !isErrnoCode(error, "ENOSYS")) {
+			throw error;
+		}
+		if (await pathExists(finalPath)) {
+			throw Object.assign(new Error(`EEXIST: artifact already exists, refusing to overwrite: ${finalPath}`), {
+				code: "EEXIST",
+			});
+		}
+		await rename(temporaryPath, finalPath);
+		return;
+	}
+	try {
+		await unlink(temporaryPath);
+	} catch {
+		// The checkpoint is already complete under its final name; a leftover
+		// temporary link is harmless and is never treated as a checkpoint.
+	}
+}
+
+/** fsyncs a directory so the new name is durable; unsupported platforms (Windows) skip it. */
+async function syncDirectoryBestEffort(directory: string): Promise<void> {
+	let directoryHandle;
+	try {
+		directoryHandle = await open(directory, "r");
+		await directoryHandle.sync();
+	} catch {
+		// Opening or syncing a directory is not supported everywhere.
+	} finally {
+		await directoryHandle?.close().catch(() => {});
+	}
+}
+
+async function pathExists(candidate: string): Promise<boolean> {
+	try {
+		await lstat(candidate);
+		return true;
+	} catch (error) {
+		if (isErrnoCode(error, "ENOENT")) return false;
 		throw error;
 	}
 }

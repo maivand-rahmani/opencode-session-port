@@ -36,6 +36,7 @@
  */
 
 import { ArtifactFileError } from "../artifacts/files.ts";
+import { CheckpointPreflightError } from "../orchestration/checkpoint-preflight.ts";
 import { HostAdapterError, ProjectDestinationError } from "../adapters/index.ts";
 import { LocationResolutionError } from "../adapters/location-resolver.ts";
 import { CryptoContainerError, type CryptoErrorCode } from "../../core/crypto/errors.ts";
@@ -200,6 +201,14 @@ export function reportCheckpointFailure(error: unknown): SessionPortNotification
 			return checkpointFailure("An artifact already exists at that path; nothing was overwritten.");
 		case "artifact-path":
 			return checkpointFailure("The artifact output path is not usable; no artifact was written.");
+		case "artifact-verify":
+			return checkpointFailure(
+				"The checkpoint did not read back exactly as written, so it was not saved; no artifact was written. Check the disk and try again.",
+			);
+		case "preflight-size":
+			return checkpointFailure(preflightSizeMessage(error));
+		case "preflight-disk":
+			return checkpointFailure(preflightDiskMessage(error));
 		case "crypto":
 			return checkpointFailure(
 				cryptoFailureMessage(error, "The checkpoint could not be encrypted; no artifact was written."),
@@ -223,6 +232,21 @@ export function reportCheckpointFailure(error: unknown): SessionPortNotification
 			break;
 	}
 	return checkpointFailure("Checkpoint failed; no artifact was written.");
+}
+
+const MIB = 1024 * 1024;
+const preflightMiB = (bytes: number) => `${(bytes / MIB).toFixed(1)} MiB`;
+
+/** Fixed copy with numbers only from the typed preflight facts (never the raw error message). */
+function preflightSizeMessage(error: unknown): string {
+	const facts = (error as CheckpointPreflightError).facts;
+	return `This project's sessions add up to ${preflightMiB(facts.payloadBytes)} (${facts.sessionCount} sessions, ${facts.messageCount} messages), above the ${preflightMiB(facts.maxPayloadBytes)} checkpoint limit. Nothing was written and no password was asked for. Choose a smaller retention option and try again.`;
+}
+
+function preflightDiskMessage(error: unknown): string {
+	const facts = (error as CheckpointPreflightError).facts;
+	const free = facts.freeBytes === undefined ? "unknown" : preflightMiB(facts.freeBytes);
+	return `The checkpoint can need up to ${preflightMiB(facts.worstCaseArtifactBytes)} of disk space and ${free} is free. Nothing was written and no password was asked for.`;
 }
 
 function checkpointFailure(message: string): SessionPortNotification {
@@ -538,6 +562,11 @@ export function reportRestoreFailure(error: unknown, executionStarted: boolean):
 			return restoreFailure("The artifact path is not usable; no sessions were changed.");
 		case "path-exists":
 			return restoreFailure("The artifact path is not usable for reading; no sessions were changed.");
+		case "artifact-verify":
+		case "preflight-size":
+		case "preflight-disk":
+			// Checkpoint-only categories; never produced on the restore path.
+			return restoreFailure("Restore failed; no sessions were changed.");
 		case "authentication":
 			return restoreFailure("The checkpoint could not be authenticated; no sessions were changed.");
 		case "crypto":
@@ -713,6 +742,9 @@ type FailureCategory =
 	| "plan"
 	| "artifact-path"
 	| "path-exists"
+	| "artifact-verify"
+	| "preflight-size"
+	| "preflight-disk"
 	| "authentication"
 	| "crypto"
 	| "resource"
@@ -740,7 +772,13 @@ function classifyFailure(error: unknown): FailureCategory {
 	if (error instanceof ProjectDestinationError) return "destinations";
 	if (error instanceof SessionCollectionError) return "collection";
 	if (error instanceof RestorePlanError) return "plan";
-	if (error instanceof ArtifactFileError) return error.code === "path-exists" ? "path-exists" : "artifact-path";
+	if (error instanceof ArtifactFileError) {
+		if (error.code === "path-exists") return "path-exists";
+		return error.code === "verify-failed" ? "artifact-verify" : "artifact-path";
+	}
+	if (error instanceof CheckpointPreflightError) {
+		return error.code === "payload-too-large" ? "preflight-size" : "preflight-disk";
+	}
 	if (error instanceof CryptoContainerError) {
 		return error.code === "authentication-failed" ? "authentication" : "crypto";
 	}

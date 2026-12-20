@@ -42,6 +42,18 @@
 
 export { runCheckpointFlow } from "./checkpoint.ts";
 export type { CheckpointFlowInput, CheckpointOutcome } from "./checkpoint.ts";
+export {
+	CheckpointPreflightError,
+	measureSerializedPayloadBytes,
+	runCheckpointPreflight,
+	worstCaseArtifactBytes,
+} from "./checkpoint-preflight.ts";
+export type {
+	CheckpointPreflightErrorCode,
+	CheckpointPreflightFacts,
+	CheckpointPreflightInput,
+	CheckpointPreflightLimits,
+} from "./checkpoint-preflight.ts";
 export { runRestorePreflight } from "./restore-preflight.ts";
 export type { RestorePreflightInput, RestorePreflightOutcome } from "./restore-preflight.ts";
 export { isAuthenticationFailure, RESTORE_PASSWORD_ATTEMPT_LIMIT, runRestorePreflightWithPasswordAttempts } from "./restore-auth.ts";

@@ -13,6 +13,9 @@
  *       fail closed before any password, path, crypto, or write step
  *     → zero sessions ⇒ `no-sessions` outcome (P-04), before the password
  *       prompt, path resolution, crypto creation, and any filesystem write
+ *     → optional injected preflight (exact payload size against the policy
+ *       cap, free disk space against the worst-case artifact); a failure
+ *       propagates before the password prompt
  *     → requestPassword("checkpoint")
  *       → cancel ⇒ `canceled` outcome, before path resolution and write
  *     → resolveCheckpointOutputPath({ projectDirectory, explicitPath? }) (P-15)
@@ -64,8 +67,9 @@ import {
 	type SessionCollectionPolicy,
 	type SessionDependencyReadPort,
 } from "../../core/sessions/index.ts";
-import type { ByteSource, CheckpointCryptoFactory, CryptoPolicy } from "../../core/contracts/index.ts";
+import type { ByteSource, CheckpointCryptoFactory, CheckpointPayload, CryptoPolicy } from "../../core/contracts/index.ts";
 import type { ResolveCheckpointOutputPathOptions } from "../artifacts/files.ts";
+import type { CheckpointPreflightFacts } from "./checkpoint-preflight.ts";
 import {
 	isRecordValue,
 	requireCallable,
@@ -94,6 +98,13 @@ export interface CheckpointFlowInput {
 	readonly requestPassword: PasswordProvider;
 	/** Optional explicit output-path override (P-15); omitted uses the default location. */
 	readonly explicitOutputPath?: string;
+	/**
+	 * Optional preflight run after collection and before the password prompt.
+	 * It may throw (for example `CheckpointPreflightError`) to stop the run
+	 * before any password, path, crypto, or write step; its facts are returned
+	 * with a written outcome.
+	 */
+	readonly preflight?: (payload: CheckpointPayload) => Promise<CheckpointPreflightFacts>;
 }
 
 /** Low-level checkpoint outcome. No O-15 report format is implied. */
@@ -108,6 +119,8 @@ export type CheckpointOutcome =
 			readonly artifactPath: string;
 			readonly sessionCount: number;
 			readonly encryptedBytes: number;
+			/** Present when the caller injected a preflight. */
+			readonly preflight?: CheckpointPreflightFacts;
 	  };
 
 /**
@@ -142,6 +155,12 @@ export async function runCheckpointFlow(
 		return { status: "no-sessions" };
 	}
 
+	let preflight: CheckpointPreflightFacts | undefined;
+	if (input.preflight !== undefined) {
+		requireCallable(input.preflight, "preflight");
+		preflight = await input.preflight(payload);
+	}
+
 	const password = await input.requestPassword("checkpoint");
 	if (password === undefined) {
 		return { status: "canceled" };
@@ -165,7 +184,13 @@ export async function runCheckpointFlow(
 		if (typeof encryptedBytes !== "number" || !Number.isSafeInteger(encryptedBytes) || encryptedBytes < 0) {
 			throw new TypeError("writeEncryptedArtifact must resolve with the exact non-negative integer byte count written");
 		}
-		return { status: "written", artifactPath, sessionCount: payload.sessions.length, encryptedBytes };
+		return {
+			status: "written",
+			artifactPath,
+			sessionCount: payload.sessions.length,
+			encryptedBytes,
+			...(preflight !== undefined ? { preflight } : {}),
+		};
 	} finally {
 		// Best-effort only (A-07): the password is zeroed after the sealed
 		// iterable has been consumed (or the write failed), never before.

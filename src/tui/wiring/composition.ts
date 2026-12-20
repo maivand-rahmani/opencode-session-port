@@ -64,6 +64,8 @@ import {
 	type JsonObject,
 	type SessionRecord,
 } from "../../core/contracts/index.ts";
+import { statfs } from "node:fs/promises";
+import * as path from "node:path";
 import { collectCheckpointPayload } from "../../core/sessions/index.ts";
 import { collectSessionMessages } from "../../core/sessions/collector.ts";
 import type { SessionCollectionPolicy, SessionDependencyReadPort } from "../../core/sessions/index.ts";
@@ -88,6 +90,7 @@ import {
 } from "../orchestration/newreplacement-execution.ts";
 import {
 	runCheckpointFlow,
+	runCheckpointPreflight,
 	runLocalRestore,
 	runRestoreExecution,
 	runRestorePreflightWithPasswordAttempts,
@@ -101,6 +104,7 @@ import type { SessionPortCommandHandlers } from "../ui/sessionport-commands.tsx"
 import {
 	EXPERIMENTAL_COLLECTION_POLICY,
 	EXPERIMENTAL_CRYPTO_POLICY,
+	EXPERIMENTAL_CRYPTO_POLICY_DEFINITION,
 	EXPERIMENTAL_MAX_PASSWORD_BYTES,
 	EXPERIMENTAL_RETENTION_RECOMMENDATION_WINDOW_DAYS,
 	EXPERIMENTAL_SUBAGENT_RETENTION,
@@ -208,6 +212,11 @@ export interface SessionPortHandlerDependencies {
 	) => Promise<string | undefined>;
 	/** Exclusive encrypted-artifact writer (ciphertext only). */
 	readonly writeEncryptedArtifact: (targetPath: string, source: ByteSource) => Promise<number>;
+	/**
+	 * Free-space probe for the checkpoint preflight. Optional: the default uses
+	 * `statfs`; it resolves `undefined` (check skipped) where unsupported.
+	 */
+	readonly freeDiskBytes?: (directory: string) => Promise<number | undefined>;
 	/** Lazy encrypted-artifact reader (no IO until iterated). */
 	readonly readEncryptedArtifact: (targetPath: string) => ByteSource;
 }
@@ -330,10 +339,37 @@ async function runCheckpointCommand(
 			writeEncryptedArtifact: dependencies.writeEncryptedArtifact,
 			requestPassword: (purpose) => dependencies.requestPassword(purpose, EXPERIMENTAL_MAX_PASSWORD_BYTES),
 			...(explicitOutputPath !== undefined ? { explicitOutputPath } : {}),
+			// Exact payload size against the same cap seal enforces, and free disk
+			// space against the worst-case artifact, before the password prompt.
+			preflight: (payload) =>
+				runCheckpointPreflight({
+					payload,
+					limits: {
+						maxDecompressedBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.limits.maxDecompressedBytes,
+						maxArtifactBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.limits.maxArtifactBytes,
+						frameBytes: EXPERIMENTAL_CRYPTO_POLICY_DEFINITION.framing.chunkBytes,
+					},
+					outputDirectory:
+						explicitOutputPath === undefined
+							? resolved.directory
+							: path.dirname(path.resolve(resolved.directory, explicitOutputPath)),
+					freeBytes: dependencies.freeDiskBytes ?? defaultFreeDiskBytes,
+				}),
 		});
 		dependencies.notify(reportCheckpointOutcome(outcome, retention.summary));
 	} catch (error) {
 		dependencies.notify(reportCheckpointFailure(error));
+	}
+}
+
+/** Free bytes available to this process at `directory`, or `undefined` when unknown. */
+async function defaultFreeDiskBytes(directory: string): Promise<number | undefined> {
+	try {
+		const stats = await statfs(directory);
+		const free = Number(stats.bavail) * Number(stats.bsize);
+		return Number.isSafeInteger(free) && free >= 0 ? free : undefined;
+	} catch {
+		return undefined;
 	}
 }
 

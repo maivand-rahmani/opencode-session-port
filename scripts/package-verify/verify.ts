@@ -90,12 +90,13 @@ export const PACKAGE_FILES_ALLOWLIST = ["tui.ts", "src/**", "dist/**", "tsconfig
  * long-session streaming serializer (`src/core/sessions/serialize-stream.ts`),
  * the 2026-11-13 checkpoint subagent-retention port
  * (`src/tui/adapters/session-retention.ts`), and the two native UI flows
- * (`checkpoint-retention-flow.ts`, `restore-import-mode-flow.ts`).
- * Re-measured, not inherited: `npm pack --dry-run --json` (89) and
- * `bun pm pack --dry-run` (92); both listings are pinned to this same value by
- * the whitelist tests.
+ * (`checkpoint-retention-flow.ts`, `restore-import-mode-flow.ts`), plus the
+ * 2026-12-20 checkpoint preflight (`src/tui/orchestration/checkpoint-preflight.ts`).
+ * Re-measured, not inherited: `npm pack --dry-run --json` (93) on
+ * 2026-12-20; both listings are pinned to this same value by the whitelist
+ * tests.
  */
-export const EXPECTED_PACKED_FILE_COUNT = 92;
+export const EXPECTED_PACKED_FILE_COUNT = 93;
 export const EXPECTED_EXPORTS = { "./tui": "./dist/tui.js" } as const;
 /** Compiled bundle produced by `build:tui` (prepack) and shipped via `exports["./tui"]`. */
 export const BUILT_ENTRY_PATH = "dist/tui.js";
@@ -156,6 +157,7 @@ export const REQUIRED_PACKED_PATHS = [
 	"src/core/restore/lineage.ts",
 	"src/tui/adapters/session-delete.ts",
 	"src/tui/adapters/session-reference-inventory.ts",
+	"src/tui/orchestration/checkpoint-preflight.ts",
 	"src/tui/orchestration/local-restore.ts",
 	"src/tui/orchestration/newreplacement-execution.ts",
 	"src/tui/ui/restore-replacement-dialog.tsx",
