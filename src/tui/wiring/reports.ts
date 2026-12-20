@@ -304,6 +304,8 @@ function deltaCheckpointMessage(error: DeltaStoreError): string {
 			return "This project's checkpoint store was created with a different password. Use that password, or run /checkpoint --self-contained to write a full checkpoint with this one. Nothing was written.";
 		case "invalid-store-header":
 			return "This project's checkpoint store (.sessionport/store) is not readable. Run /checkpoint --self-contained to write a full checkpoint. Nothing was written.";
+		case "store-busy":
+			return "Another SessionPort checkpoint or store cleanup is using this project's checkpoint store right now. Try again when it finishes. Nothing was written.";
 		default:
 			return "The checkpoint store could not be updated; no checkpoint was written.";
 	}
@@ -322,6 +324,8 @@ function deltaRestoreMessage(error: DeltaStoreError): string {
 		case "invalid-manifest":
 		case "invalid-store-header":
 			return "This delta checkpoint or its store is not readable; no sessions were changed.";
+		case "store-busy":
+			return "The checkpoint store is busy; no sessions were changed.";
 	}
 }
 

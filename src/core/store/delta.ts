@@ -49,7 +49,9 @@ export type DeltaStoreErrorCode =
 	| "invalid-manifest"
 	| "chunk-missing"
 	| "chunk-invalid"
-	| "payload-mismatch";
+	| "payload-mismatch"
+	/** Another checkpoint or store cleanup holds the store lock. */
+	| "store-busy";
 
 export class DeltaStoreError extends Error {
 	readonly code: DeltaStoreErrorCode;

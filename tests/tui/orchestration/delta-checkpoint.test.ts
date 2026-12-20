@@ -5,7 +5,7 @@
 import { afterAll, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdir, mkdtemp, readdir, rm, unlink, writeFile } from "node:fs/promises";
-import { tmpdir } from "node:os";
+import { hostname, tmpdir } from "node:os";
 import * as path from "node:path";
 import sodium from "libsodium-wrappers-sumo";
 import type { ByteSource, CheckpointPayload, JsonObject, SessionRecord } from "../../../src/core/contracts/index.ts";
@@ -18,7 +18,7 @@ import {
 	planSessionChunks,
 	type StoreKdfParameters,
 } from "../../../src/core/store/delta.ts";
-import { chunkPath, listStoreFiles, storeDirectoryFor } from "../../../src/tui/artifacts/chunk-store.ts";
+import { acquireStoreLock, chunkPath, listStoreFiles, storeDirectoryFor } from "../../../src/tui/artifacts/chunk-store.ts";
 import { PARTIAL_SUFFIX, readEncryptedArtifact, writeEncryptedArtifact } from "../../../src/tui/artifacts/files.ts";
 import {
 	createDeltaAwareCryptoFactory,
@@ -86,7 +86,11 @@ async function writeDelta(payload: CheckpointPayload, checkpointDirectory: strin
 	const { instance } = await crypto();
 	const delta = await writeDeltaChunks(payload, password, checkpointDirectory, await settings());
 	const artifactPath = path.join(checkpointDirectory, name);
-	await writeEncryptedArtifact(artifactPath, await instance.seal(single(delta.manifest), PASSWORD(), { deltaManifest: true }));
+	try {
+		await writeEncryptedArtifact(artifactPath, await instance.seal(single(delta.manifest), PASSWORD(), { deltaManifest: true }));
+	} finally {
+		await delta.release();
+	}
 	return { artifactPath, stats: delta.stats };
 }
 
@@ -191,6 +195,7 @@ describe("scale", () => {
 			const delta = await writeDeltaChunks(payload, PASSWORD(), checkpointDirectory, shipped);
 			const artifactPath = path.join(checkpointDirectory, name);
 			await writeEncryptedArtifact(artifactPath, await instance.seal(single(delta.manifest), PASSWORD(), { deltaManifest: true }));
+			await delta.release();
 			return { artifactPath, stats: delta.stats };
 		};
 
@@ -289,6 +294,43 @@ describe("crash safety", () => {
 		const { chunks } = await listStoreFiles(storeDirectoryFor(checkpointDirectory));
 		expect(plan.unreferenced.length).toBe(chunks.length);
 		for (const chunk of chunks) expect(chunkPath(storeDirectoryFor(checkpointDirectory), chunk.id!)).toBe(chunk.path);
+		// The killed process left its store lock behind; its process is gone, so
+		// the next checkpoint replaces that stale lock instead of staying blocked.
+		const next = await writeDeltaChunks({ sessions: [session("ses_after", 3)] }, new TextEncoder().encode("pw"), checkpointDirectory, await settings());
+		await next.release();
+		expect(next.stats.chunksReferenced).toBeGreaterThan(0);
+	});
+});
+
+describe("store lock", () => {
+	test("a checkpoint holding the lock makes another checkpoint and store cleanup stop as busy, and release frees it", async () => {
+		const { checkpointDirectory } = await project();
+		const first = await writeDeltaChunks({ sessions: [session("ses_a", 4)] }, PASSWORD(), checkpointDirectory, await settings());
+		await expect(
+			writeDeltaChunks({ sessions: [session("ses_b", 4)] }, PASSWORD(), checkpointDirectory, await settings()),
+		).rejects.toMatchObject({ code: "store-busy" });
+		await expect(acquireStoreLock(storeDirectoryFor(checkpointDirectory), "cleanup")).rejects.toMatchObject({ code: "store-busy" });
+		await first.release();
+		const release = await acquireStoreLock(storeDirectoryFor(checkpointDirectory), "cleanup");
+		await release();
+	});
+
+	test("a failed checkpoint releases the lock", async () => {
+		const { checkpointDirectory } = await project();
+		await (await writeDeltaChunks({ sessions: [session("ses_a", 2)] }, PASSWORD(), checkpointDirectory, await settings())).release();
+		await expect(
+			writeDeltaChunks({ sessions: [session("ses_b", 2)] }, OTHER_PASSWORD(), checkpointDirectory, await settings()),
+		).rejects.toMatchObject({ code: "store-password-mismatch" });
+		await (await acquireStoreLock(storeDirectoryFor(checkpointDirectory), "cleanup"))();
+	});
+
+	test("a lock held by a live process is never taken over", async () => {
+		const { checkpointDirectory } = await project();
+		const store = storeDirectoryFor(checkpointDirectory);
+		await mkdir(store, { recursive: true });
+		await writeFile(path.join(store, "LOCK"), JSON.stringify({ pid: process.pid, host: hostname(), purpose: "checkpoint", token: "someone-else" }));
+		await expect(acquireStoreLock(store, "cleanup")).rejects.toMatchObject({ code: "store-busy" });
+		expect(JSON.parse(await Bun.file(path.join(store, "LOCK")).text()).token).toBe("someone-else");
 	});
 });
 

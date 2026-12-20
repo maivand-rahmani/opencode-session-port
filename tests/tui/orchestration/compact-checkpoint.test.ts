@@ -115,6 +115,7 @@ describe("compact flag in the container", () => {
 		const delta = await writeDeltaChunks(compacted, PASSWORD(), checkpointDirectory, settings);
 		const artifactPath = path.join(checkpointDirectory, "c.sessionport");
 		await writeEncryptedArtifact(artifactPath, await crypto.seal(single(delta.manifest), PASSWORD(), { deltaManifest: true, compact: true }));
+		await delta.release();
 
 		const source = readEncryptedArtifact(artifactPath);
 		const wrapper = createDeltaAwareCryptoFactory(factory, (candidate) => (candidate === source ? artifactPath : undefined), settings);

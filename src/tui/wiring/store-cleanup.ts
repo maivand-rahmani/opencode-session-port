@@ -7,10 +7,13 @@
  * collect the chunks it uses; refuses if any cannot be opened) -> show the
  * exact counts and bytes that would be deleted -> delete only after the user
  * confirms. Canceling at the password or the confirmation deletes nothing.
+ * The store lock is held from before the password prompt until the deletion
+ * ends; if a checkpoint holds it, cleanup stops and says so.
  */
 import * as path from "node:path";
 import type { CheckpointCryptoFactory } from "../../core/contracts/index.ts";
-import { deleteStoreFiles, readStoreHeader, storeDirectoryFor } from "../artifacts/chunk-store.ts";
+import { acquireStoreLock, deleteStoreFiles, readStoreHeader, storeDirectoryFor } from "../artifacts/chunk-store.ts";
+import { DeltaStoreError } from "../../core/store/delta.ts";
 import { readEncryptedArtifact } from "../artifacts/files.ts";
 import { planStoreGc, StoreGcError } from "../orchestration/delta-checkpoint.ts";
 import { EXPERIMENTAL_CRYPTO_POLICY, EXPERIMENTAL_MAX_PASSWORD_BYTES } from "./experimental-profile.ts";
@@ -31,6 +34,28 @@ export async function runStoreCleanup(dependencies: StoreCleanupDependencies): P
 	const checkpointDirectory = path.join(dependencies.projectDirectory, ".sessionport");
 	const storeDirectory = storeDirectoryFor(checkpointDirectory);
 	if ((await readStoreHeader(storeDirectory)) === undefined) return;
+	// Held from planning through deletion, so no checkpoint can write chunks
+	// that this plan would count as unused before its manifest exists.
+	let release: () => Promise<void>;
+	try {
+		release = await acquireStoreLock(storeDirectory, "cleanup");
+	} catch (error) {
+		if (!(error instanceof DeltaStoreError) || error.code !== "store-busy") throw error;
+		dependencies.notify({
+			title: TITLE,
+			message: "Store cleanup was not run because a SessionPort checkpoint is writing to this project's store right now. Try again when it finishes. Nothing was deleted.",
+			variant: "warning",
+		});
+		return;
+	}
+	try {
+		await cleanupLocked(dependencies, checkpointDirectory);
+	} finally {
+		await release();
+	}
+}
+
+async function cleanupLocked(dependencies: StoreCleanupDependencies, checkpointDirectory: string): Promise<void> {
 	const password = await dependencies.requestPassword("restore", EXPERIMENTAL_MAX_PASSWORD_BYTES);
 	if (password === undefined) return;
 	let plan;

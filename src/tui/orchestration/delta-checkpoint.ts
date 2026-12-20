@@ -58,6 +58,7 @@ import {
 	type StoreKeys,
 } from "../../core/store/delta.ts";
 import {
+	acquireStoreLock,
 	chunkExists,
 	ensureStoreHeader,
 	listStoreFiles,
@@ -91,6 +92,12 @@ export interface DeltaWriteStats {
 export interface DeltaWriteResult {
 	readonly manifest: Uint8Array;
 	readonly stats: DeltaWriteStats;
+	/**
+	 * Releases the store lock taken by `writeDeltaChunks`. Call it once the
+	 * manifest is published (or the checkpoint failed), so store cleanup
+	 * never runs between this checkpoint's chunks and its manifest.
+	 */
+	readonly release: () => Promise<void>;
 }
 
 async function keysForStore(
@@ -125,6 +132,21 @@ export async function writeDeltaChunks(
 	settings: DeltaStoreSettings,
 ): Promise<DeltaWriteResult> {
 	const storeDirectory = storeDirectoryFor(checkpointDirectory);
+	const release = await acquireStoreLock(storeDirectory, "checkpoint");
+	try {
+		return { ...(await writeChunksLocked(payload, password, storeDirectory, settings)), release };
+	} catch (error) {
+		await release();
+		throw error;
+	}
+}
+
+async function writeChunksLocked(
+	payload: CheckpointPayload,
+	password: PasswordMaterial,
+	storeDirectory: string,
+	settings: DeltaStoreSettings,
+): Promise<Omit<DeltaWriteResult, "release">> {
 	const { keys, salt, created } = await keysForStore(storeDirectory, settings, password);
 	let chunksReferenced = 0;
 	let chunksWritten = 0;

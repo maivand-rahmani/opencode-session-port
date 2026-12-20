@@ -26,8 +26,9 @@
  *   and closes it, re-reads it and compares length and SHA-256 with what was
  *   written, and only then publishes it under the final name with a hard link
  *   (atomic create-if-absent: an existing final name fails with `EEXIST` and
- *   is never replaced). Filesystems without hard links fall back to a
- *   re-checked rename. The directory is fsynced best-effort. The return value
+ *   is never replaced). Filesystems without hard links fall back to an
+ *   exclusive copy (`COPYFILE_EXCL`, also create-if-absent) that is synced
+ *   and read back; never to a rename. The directory is fsynced best-effort. The return value
  *   is the exact number of ciphertext bytes written.
  * - A crash or error at any point before the publish leaves no file under the
  *   final name. On an error the temporary file this call created is removed
@@ -55,7 +56,8 @@
 
 /// <reference types="node" />
 import { createHash, randomBytes } from "node:crypto";
-import { link, lstat, mkdir, open, readdir, rename, unlink } from "node:fs/promises";
+import { constants as fsConstants } from "node:fs";
+import { copyFile, link, lstat, mkdir, open, readdir, unlink } from "node:fs/promises";
 import * as path from "node:path";
 import type { ByteSource } from "../../core/contracts/index.ts";
 
@@ -509,8 +511,9 @@ export async function writeEncryptedArtifact(targetPath: string, source: ByteSou
 		await handle.sync();
 		await handle.close();
 		closed = true;
-		await verifyWrittenArtifact(temporaryPath, totalBytes, digest.digest());
-		await publishWithoutOverwrite(temporaryPath, pathString);
+		const writtenDigest = digest.digest();
+		await verifyWrittenArtifact(temporaryPath, totalBytes, writtenDigest);
+		await publishWithoutOverwrite(temporaryPath, pathString, totalBytes, writtenDigest);
 		published = true;
 		await syncDirectoryBestEffort(path.dirname(pathString));
 		return totalBytes;
@@ -562,10 +565,18 @@ async function verifyWrittenArtifact(temporaryPath: string, expectedBytes: numbe
  * Publishes the verified temporary file at `finalPath` without ever
  * replacing an existing file. A hard link is an atomic create-if-absent
  * (`EEXIST` when the name is taken); the temporary name is then removed.
- * Filesystems without hard links fall back to a re-checked rename, which can
- * only race with a writer that appears in the same instant.
+ * Filesystems without hard links fall back to an exclusive copy
+ * (`COPYFILE_EXCL`, also create-if-absent), which is then synced and read
+ * back. A copy that fails its read-back is removed, because this call
+ * created that name itself; it is never a rename, which could replace a file
+ * another writer created in the meantime.
  */
-async function publishWithoutOverwrite(temporaryPath: string, finalPath: string): Promise<void> {
+async function publishWithoutOverwrite(
+	temporaryPath: string,
+	finalPath: string,
+	expectedBytes: number,
+	expectedDigest: Buffer,
+): Promise<void> {
 	try {
 		await link(temporaryPath, finalPath);
 	} catch (error) {
@@ -573,19 +584,42 @@ async function publishWithoutOverwrite(temporaryPath: string, finalPath: string)
 		if (!isErrnoCode(error, "EPERM") && !isErrnoCode(error, "ENOTSUP") && !isErrnoCode(error, "EXDEV") && !isErrnoCode(error, "ENOSYS")) {
 			throw error;
 		}
-		if (await pathExists(finalPath)) {
-			throw Object.assign(new Error(`EEXIST: artifact already exists, refusing to overwrite: ${finalPath}`), {
-				code: "EEXIST",
-			});
-		}
-		await rename(temporaryPath, finalPath);
+		await publishByExclusiveCopy(temporaryPath, finalPath, expectedBytes, expectedDigest);
 		return;
 	}
+	await removeTemporaryBestEffort(temporaryPath);
+}
+
+async function publishByExclusiveCopy(
+	temporaryPath: string,
+	finalPath: string,
+	expectedBytes: number,
+	expectedDigest: Buffer,
+): Promise<void> {
+	await copyFile(temporaryPath, finalPath, fsConstants.COPYFILE_EXCL);
+	try {
+		const handle = await open(finalPath, "r+");
+		try {
+			await handle.sync();
+		} finally {
+			await handle.close();
+		}
+		await verifyWrittenArtifact(finalPath, expectedBytes, expectedDigest);
+	} catch (error) {
+		// COPYFILE_EXCL succeeded, so this call created `finalPath`; removing
+		// its own unverified copy cannot touch another writer's checkpoint.
+		await unlink(finalPath).catch(() => {});
+		throw error;
+	}
+	await removeTemporaryBestEffort(temporaryPath);
+}
+
+async function removeTemporaryBestEffort(temporaryPath: string): Promise<void> {
 	try {
 		await unlink(temporaryPath);
 	} catch {
 		// The checkpoint is already complete under its final name; a leftover
-		// temporary link is harmless and is never treated as a checkpoint.
+		// temporary file is harmless and is never treated as a checkpoint.
 	}
 }
 

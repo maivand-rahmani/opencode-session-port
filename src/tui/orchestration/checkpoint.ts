@@ -215,13 +215,20 @@ export async function runCheckpointFlow(
 			delta = await input.writeDelta(payload, password, artifactPath);
 		}
 		const compactFlag = compact !== undefined ? { compact: true } : {};
-		const sealed =
-			delta !== undefined
-				? await crypto.seal(singleChunk(delta.manifest), password, { deltaManifest: true, ...compactFlag })
-				: compact !== undefined
-					? await crypto.seal(serializeCheckpointPayloadChunks(payload), password, compactFlag)
-					: await crypto.seal(serializeCheckpointPayloadChunks(payload), password);
-		const encryptedBytes = await input.writeEncryptedArtifact(artifactPath, sealed);
+		let encryptedBytes: number;
+		try {
+			const sealed =
+				delta !== undefined
+					? await crypto.seal(singleChunk(delta.manifest), password, { deltaManifest: true, ...compactFlag })
+					: compact !== undefined
+						? await crypto.seal(serializeCheckpointPayloadChunks(payload), password, compactFlag)
+						: await crypto.seal(serializeCheckpointPayloadChunks(payload), password);
+			encryptedBytes = await input.writeEncryptedArtifact(artifactPath, sealed);
+		} finally {
+			// The manifest is published (or sealing or the write failed): the
+			// store lock taken for this checkpoint's chunks can go.
+			await delta?.release?.();
+		}
 		if (typeof encryptedBytes !== "number" || !Number.isSafeInteger(encryptedBytes) || encryptedBytes < 0) {
 			throw new TypeError("writeEncryptedArtifact must resolve with the exact non-negative integer byte count written");
 		}

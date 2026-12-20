@@ -13,7 +13,9 @@
  * Symlinked or non-regular entries are never followed or deleted.
  */
 /// <reference types="node" />
-import { lstat, mkdir, readdir, readFile, unlink } from "node:fs/promises";
+import { randomBytes } from "node:crypto";
+import { lstat, mkdir, open, readdir, readFile, unlink } from "node:fs/promises";
+import { hostname } from "node:os";
 import * as path from "node:path";
 import { decodeStoreHeader, DeltaStoreError, encodeStoreHeader, type StoreHeader } from "../../core/store/delta.ts";
 import { PARTIAL_SUFFIX, writeEncryptedArtifact } from "./files.ts";
@@ -201,4 +203,115 @@ export async function deleteStoreFiles(storeDirectory: string, paths: readonly s
 		}
 	}
 	return deleted;
+}
+
+/* ------------------------------------------------------------ store lock */
+
+const LOCK_NAME = "LOCK";
+/** A lock file that never got its content (a crash mid-create) is stale after this long. */
+const UNREADABLE_LOCK_STALE_MS = 60_000;
+
+export type StoreLockPurpose = "checkpoint" | "cleanup";
+
+interface StoreLockRecord {
+	readonly pid: number;
+	readonly host: string;
+	readonly purpose: StoreLockPurpose;
+	readonly token: string;
+}
+
+/**
+ * Cross-process store lock (2026-12-20, review of pull request #1). A delta
+ * checkpoint holds it from its first chunk write until its manifest is
+ * published, and store cleanup holds it from planning until deletion, so
+ * cleanup never sees a writer's chunks before their manifest exists.
+ *
+ * The lock is `<store>/LOCK`, created with `wx` (create-if-absent). A lock
+ * whose process is gone on this machine is stale and is replaced once; a
+ * lock held by a live process, or by another machine, fails with
+ * `DeltaStoreError("store-busy")`. Returns the release function, which
+ * removes the lock only while it still holds this call's token.
+ */
+export async function acquireStoreLock(storeDirectory: string, purpose: StoreLockPurpose): Promise<() => Promise<void>> {
+	await mkdir(storeDirectory, { recursive: true });
+	const lockPath = path.join(storeDirectory, LOCK_NAME);
+	const record: StoreLockRecord = { pid: process.pid, host: hostname(), purpose, token: randomBytes(16).toString("hex") };
+	for (let attempt = 0; attempt < 2; attempt += 1) {
+		try {
+			const handle = await open(lockPath, "wx");
+			try {
+				await handle.writeFile(JSON.stringify(record));
+				await handle.sync();
+			} finally {
+				await handle.close();
+			}
+			return async () => {
+				const current = await readLock(lockPath);
+				if (current !== undefined && current !== "unreadable" && current.token === record.token) {
+					await unlink(lockPath).catch(() => {});
+				}
+			};
+		} catch (error) {
+			if (!isErrno(error, "EEXIST")) throw error;
+			if (attempt === 0 && (await removeIfStale(lockPath))) continue;
+			throw new DeltaStoreError("store-busy", "another checkpoint or store cleanup holds the store lock");
+		}
+	}
+	throw new DeltaStoreError("store-busy", "another checkpoint or store cleanup holds the store lock");
+}
+
+async function readLock(lockPath: string): Promise<StoreLockRecord | "unreadable" | undefined> {
+	let text: string;
+	try {
+		text = await readFile(lockPath, "utf8");
+	} catch (error) {
+		if (isErrno(error, "ENOENT")) return undefined;
+		throw error;
+	}
+	try {
+		const parsed = JSON.parse(text) as Partial<StoreLockRecord>;
+		if (
+			typeof parsed.pid === "number" &&
+			typeof parsed.host === "string" &&
+			typeof parsed.token === "string" &&
+			(parsed.purpose === "checkpoint" || parsed.purpose === "cleanup")
+		) {
+			return parsed as StoreLockRecord;
+		}
+	} catch {
+		// Fall through: an empty or partly written lock.
+	}
+	return "unreadable";
+}
+
+/** Removes a lock left by a process that no longer runs on this machine. Never removes a live holder's lock. */
+async function removeIfStale(lockPath: string): Promise<boolean> {
+	const current = await readLock(lockPath);
+	if (current === undefined) return true;
+	if (current === "unreadable") {
+		const stats = await lstat(lockPath).catch(() => undefined);
+		if (stats === undefined) return true;
+		if (Date.now() - stats.mtimeMs < UNREADABLE_LOCK_STALE_MS) return false;
+	} else {
+		if (current.host !== hostname()) return false;
+		if (processIsAlive(current.pid)) return false;
+	}
+	const again = await readLock(lockPath);
+	const unchanged =
+		again === current || (again !== undefined && again !== "unreadable" && current !== "unreadable" && again.token === current.token);
+	if (!unchanged) return false;
+	await unlink(lockPath).catch((error: unknown) => {
+		if (!isErrno(error, "ENOENT")) throw error;
+	});
+	return true;
+}
+
+function processIsAlive(pid: number): boolean {
+	try {
+		process.kill(pid, 0);
+		return true;
+	} catch (error) {
+		// EPERM: the process exists but belongs to someone else.
+		return !isErrno(error, "ESRCH");
+	}
 }
